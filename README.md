@@ -1,65 +1,116 @@
-# Pocket Codex Demo
+# Pocket Codex
 
-Pocket Codex 是一个把 Codex 电脑任务带到手机上的教学与对外演示项目。
+在手机上查看和继续 Windows 电脑里的 Codex 对话。电脑负责执行任务，手机可以发消息、传文件、同步草稿，并处理插件收到的审批。
 
-## 在线演示
+**[下载 Windows x64 整合包](https://github.com/Slack-ZH/Pocket-codex-demo/releases/download/v0.5.2/PocketCodex-0.5.2-Windows-x64.zip)**　·　[校验文件](https://github.com/Slack-ZH/Pocket-codex-demo/releases/download/v0.5.2/SHA256SUMS.txt)　·　[详细部署与排查](docs/部署指南.md)
 
-- 手机网页：Pocket Codex Demo https://slack-zh.github.io/Pocket-codex-demo/
+## 1. 部署前准备
 
-网页本身是静态前端。要连接自己的电脑，需要安装插件，并用自己的 GitHub Pages、Secret Gist 和仅有 gist 权限的经典令牌完成配对。
+| 项目 | 需要准备什么 |
+| --- | --- |
+| 电脑 | Windows x64，使用时保持开机、联网、唤醒 |
+| Codex | 安装 [Codex 桌面端](https://developers.openai.com/codex/app/) 和 [Codex CLI](https://developers.openai.com/codex/cli/)，用自己的账号登录。先在电脑上完成一次普通对话 |
+| Python | [Python 3.14 x64](https://www.python.org/downloads/windows/)，安装时选中 Tcl/Tk、pythonw 和加入 PATH。整合包里的扩展按这一版本构建 |
+| 手机 | 能扫码的浏览器。iPhone 建议先用 Safari，Android 建议先用 Chrome |
+| 网络 | 电脑能建立 Cloudflare Quick Tunnel，手机能访问生成的临时网址。无需购买域名或配置路由器端口转发 |
+| 长期使用时另备 | 自己控制的 GitHub Pages 首页、一个专用 Secret Gist、仅勾选 `gist` 的经典令牌。**单次扫码可跳过这三项** |
 
-## 项目亮点
+下载上面的 **Windows x64 整合包**，解压到长期保留的短路径，例如 `C:\Tools\PocketCodex`。GitHub 自动生成的 Source code 和 Code → Download ZIP 只含源码，缺少运行库和隧道程序。
 
-- 从手机查看和继续电脑 Codex 对话
-- 支持手机发消息、模型切换、附件上传和结果下载
-- 支持消息排队、审批提醒、推送通知和草稿同步
-- Codex 左侧栏提供电脑端连接设置
-- 支持单次扫码和 30 天固定配对
-- 展示 MCP 插件、本地 App Server 和加密 WebSocket 的组合方式
+## 2. 手动安装电脑插件
 
-## 快速体验
+在解压后的文件夹里找到 `install.cmd`，在同一层空白处右键选择「在终端中打开」，使用 PowerShell。这里应同时有 `.agents`、`pocket-codex` 和 `GitHub-Pages` 三个目录。
 
-1. 打开上面的手机网页。
-2. 在自己的电脑上安装完整复刻包，或阅读 docs/部署指南.md。
-3. 先使用“仅本次扫码”验证链路。
-4. 长期使用时，再配置自己的 Pages 和 Secret Gist。
+**检查环境和文件**
 
-## 架构
+```powershell
+Get-Command python, pythonw, codex
+codex --version
+codex plugin --help
+Test-Path .\.agents\plugins\marketplace.json
+python -I -B -X utf8 .\install.py --check
+```
 
-手机网页通过加密 WebSocket 连接电脑插件。插件调用本机 Codex App Server，项目文件和任务仍保留在电脑。固定模式用 Secret Gist 保存加密后的临时隧道地址。Cloudflare Quick Tunnel 用于开发和演示。
+三个命令都应能找到，`Test-Path` 应返回 `True`，最后一条应显示「环境和整合包检查通过」。若检查失败，先解决提示的问题。已安装过旧版的用户请先看下方「升级与卸载」。
 
-## 安全边界
+**注册本地市场，安装并核对版本**
 
-本仓库不包含 Token、配对文件、聊天记录、本机配置、运行日志或 Cloudflare 二进制。请勿把自己的 Token、二维码、配对码或 %LOCALAPPDATA%/PocketCodex 配置上传到 GitHub。
+```powershell
+codex plugin marketplace add .
+codex plugin add pocket-codex@pocket-codex-local
+codex plugin list --marketplace pocket-codex-local
+```
 
-## 许可证
+第一条末尾的点代表当前目录。列表中应能看到 `pocket-codex`、`0.5.2` 和 `installed, enabled`。保留解压目录，保存工作后完全退出并重新打开 Codex。在左侧栏找到 **Pocket Codex**，入口隐藏时可到「更多 → 自定义边栏」勾选。
 
-本项目按 MIT 许可证发布。教学部署前请阅读 docs/部署指南.md。
+<details>
+<summary>可选方式 · 双击安装</summary>
 
-## 实机演示素材
+在已装好 Python 和 Codex 的电脑上，双击 `install.cmd` 即可执行环境检查、注册和安装。手动安装成功后无需重复执行。脚本遇到指向其他目录的同名市场会停止，不会替你删除或迁移原设置。
 
-下面的图片是用于教学和对外演示的虚构示例素材，保留真实界面结构和交互状态，不包含任何真实聊天记录、账号信息或配对内容。
+</details>
 
-### 手机首页
+## 3. 先试一次手机连接
 
-![手机首页示例](docs/images/phone-home-example.jpg)
+1. 在电脑的 Pocket Codex 设置中选择「仅本次扫码 → 开始」。
+2. 等「远程通道」显示「已就绪」，点「显示配对码」，用自己的手机扫码打开。
+3. 手机顶部应显示「已连接」。在「最近对话」里核对项目，再打开一条已知对话，确认能看到原有内容。
+4. 试用结束后在电脑点「结束」。临时通道随即失效，下次使用需要重新扫码。
 
-### 手机聊天与输入
+下图取自手机实机截图，对话标题和消息已换成作品集示例。左图用于核对连接状态，右图展示打开电脑原对话后的界面。
 
-![手机聊天示例](docs/images/phone-chat-example.jpg)
+<p align="center">
+  <img src="docs/images/recent.png" width="320" alt="手机已连接，最近对话中显示搭建个人作品集等示例任务">
+  <img src="docs/images/conversation.png" width="320" alt="在手机上继续电脑原对话，要求把机械模型改为可拖动的三维展示">
+</p>
 
-![示例关键帧：手机聊天输入](docs/images/video-mobile-chat-frame-example.png)
+## 4. 需要固定网址时再配置 GitHub
 
-### 模型选择
+固定模式可在配对有效期内从同一个网址重连，适合经常使用和开启通知。电脑仍需在线。
 
-![模型选择示例](docs/images/phone-model-picker-example.jpg)
+| 步骤 | 在哪里操作 | 具体做法 |
+| --- | --- | --- |
+| ① 发布手机网页 | [新建 GitHub 仓库](https://github.com/new) | 例如命名为 `pocket-home`。只把整合包 `GitHub-Pages` 里的六个文件放到 `main` 根目录，保留隐藏文件 `.nojekyll` |
+| ② 取得首页地址 | 仓库 Settings → Pages | 选择 Deploy from a branch → `main` → `/(root)`，保存。等发布完成，用手机打开 `https://你的用户名.github.io/pocket-home/` 检查页面 |
+| ③ 取得 Gist ID | [新建 Secret Gist](https://gist.github.com/) | 只建一个文件 `pocket-codex.json`，填入 `{}`，点 Create secret gist。复制网址最后一段 ID |
+| ④ 创建令牌 | [GitHub Tokens (classic)](https://github.com/settings/tokens) | 用创建 Gist 的账号生成经典令牌，设定有效期，权限只勾选 `gist`。插件会拒绝额外权限 |
+| ⑤ 完成配对 | 电脑 Pocket Codex → 固定入口 → 配置 | 在本机弹窗填入 Pages 首页、Gist ID 和令牌，保存并开启「允许手机连接」。等待通道就绪，再显示配对码并扫码 |
 
-### 加载状态
+网页文件共六个，分别是 `index.html`、`app.js`、`style.css`、`manifest.webmanifest`、`notify.js` 和 `.nojekyll`。不要把整个安装包、令牌或电脑配置传到网页仓库。
 
-![示例关键帧：新对话创建中](docs/images/video-new-chat-loading-example.png)
+**验证重连**　手机收藏不含 `#` 的 Pages 首页。在电脑点「重新连接」，等待就绪后，用原浏览器重新打开收藏的网址。有效配对可沿用 30 天。iPhone 主屏幕连接、通知和换机步骤见[详细指南](docs/部署指南.md)。
 
-## 教学截图
+## 5. 常见问题
 
-![手机网页演示](docs/images/mobile-live-page.png)
+| 现象 | 先检查 |
+| --- | --- |
+| 找不到市场清单 | 确认下载了 Releases 里的整合包，且终端与 `install.cmd` 在同一层 |
+| 电脑没有插件入口 | 用 `codex plugin list --marketplace pocket-codex-local` 核对安装状态，再重启桌面端并检查侧栏 |
+| 远程通道一直未就绪 | 检查电脑网络、隧道程序是否被隔离、手机能否访问临时网址。Quick Tunnel 适合测试，可能临时中断 |
+| 固定页面 404 或反复要求扫码 | 核对 Pages 发布目录、网址大小写、Gist ID、令牌有效期和浏览器存储。先别清除网站数据 |
+| 手机上没有电脑任务的审批 | 点「检测共享」。独立连接只能处理当前服务收到的请求，其他请求仍需在原电脑处理 |
 
-![电脑插件设置](docs/images/desktop-plugin-settings.png)
+**保管好配对信息。** 只扫描自己电脑显示的二维码。请勿分享配对码、主屏幕连接码、令牌或 `%LOCALAPPDATA%\PocketCodex` 目录。知道 Secret Gist 链接的人可读取其中的密文，`gist` 权限还可操作该账号的其他 Gist。只使用自己信任并控制的 Pages 站点。
+
+<details>
+<summary>升级与卸载</summary>
+
+先在插件中关闭自启动和手机连接，保存任务并退出 Codex 桌面端。运行 `codex plugin marketplace list`，确认旧路径确实属于此插件，且该市场没有其他需要保留的插件。要移除旧版及其专用市场，可在 PowerShell 运行以下命令。
+
+```powershell
+codex plugin remove pocket-codex@pocket-codex-local
+codex plugin marketplace remove pocket-codex-local
+```
+
+升级时回到第 2 步，在新包目录安装。若要停用或交接电脑，请在卸载前先解除配对、清除本机配置，并在 GitHub 撤销不再使用的令牌。
+
+</details>
+
+<details>
+<summary>从源码构建 Windows 整合包</summary>
+
+在 Windows x64 上安装 Python 3.14、pip 和 Codex CLI，进入源码根目录执行 `python build.py`。构建脚本从 PyPI 安装固定版本的依赖，从 Cloudflare 官方发布页下载并校验 cloudflared 2026.12.2。已有该版本的文件时可用 `python build.py --cloudflared C:\Tools\cloudflared.exe`。生成的 ZIP 和 SHA-256 校验文件在 `dist` 下。解压后按第 2 步安装。
+
+</details>
+
+项目源码采用 [MIT 许可证](LICENSE)。整合包内的第三方组件保留各自的许可证。

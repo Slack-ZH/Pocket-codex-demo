@@ -201,7 +201,7 @@ class Controller:
                     **{**self.options,"enabled":enabled},temporary=self.temporary,
                     configured=bool(self.cfg),has_config=self.store.file.exists() or self.store.device.exists(),
                     startup=startup.status(),editing=bool(self.editor),editor_note=self.editor_note,
-                    plugin_version="0.5.1",revision=self.revision,phase=phase,problem=error,
+                    plugin_version="0.5.2",revision=self.revision,phase=phase,problem=error,
                     connected=bool(h and h.bridge.alive),shared_app_server=bool(active and h.bridge.shared),
                     relay_ready=ready, mobile_clients=len(slots),surfaces=slots,
                     paired=paired, expires_at=pair.until if paired else None,

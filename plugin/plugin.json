@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "pocket-codex",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Manage the Pocket Codex phone connection, pairing and notifications from the desktop.",
   "author": {
     "name": "Slack-ZH"

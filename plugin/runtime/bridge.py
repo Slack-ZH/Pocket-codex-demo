@@ -72,7 +72,7 @@ async def stop_child(proc):
 
 
 HERE = Path(__file__).resolve().parent
-MOBILE = (Path(sys.executable).parent.parent if getattr(sys,'frozen',False) else HERE.parent.parent)/'work'/'mobile'
+MOBILE = Path(os.environ['LOCALAPPDATA'])/'PocketCodex'/'mobile'
 class Friendly(Exception): pass
 class WriterBusy(Friendly): pass
 

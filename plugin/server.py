@@ -8,7 +8,7 @@ PROJECT = Path(__file__).resolve().parent / 'runtime'
 sys.path[:0] = [str(PROJECT), str(PROJECT/'vendor')]
 from pocket import Friendly
 
-UI_URI = "ui://pocket-codex/settings-v51.html"
+UI_URI = "ui://pocket-codex/settings-v52.html"
 UI_PATH = Path(__file__).with_name("ui") / "pocket-codex.html"
 UI_META = {
     "ui": {"resourceUri": UI_URI, "visibility": ["app","model"]},
@@ -101,7 +101,7 @@ async def main():
             try:
                 method = request.get("method")
                 if method == "initialize":
-                    output = {"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":False},"resources":{"subscribe":False,"listChanged":False}},"serverInfo":{"name":"pocket-codex","version":"0.5.1"}}
+                    output = {"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":False},"resources":{"subscribe":False,"listChanged":False}},"serverInfo":{"name":"pocket-codex","version":"0.5.2"}}
                 elif method == "ping": output = {}
                 elif method == "prompts/list": output = {"prompts":[]}
                 elif method == "tools/list": mark("tools/list"); output = {"tools":TOOLS}

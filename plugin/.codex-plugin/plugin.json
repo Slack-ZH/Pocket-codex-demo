@@ -1,0 +1,24 @@
+{
+  "name": "pocket-codex",
+  "version": "0.5.2",
+  "description": "Manage the Pocket Codex phone connection, pairing and notifications from the desktop.",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Pocket Codex",
+    "shortDescription": "管理手机连接、配对、通知、启动和同步草稿",
+    "developerName": "Slack-ZH",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ],
+    "brandColor": "#7258E5",
+    "logo": "./assets/pocket.svg",
+    "composerIcon": "./assets/pocket.svg",
+    "defaultPrompt": [
+      "打开 Pocket Codex 连接设置"
+    ]
+  }
+}

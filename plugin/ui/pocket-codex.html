@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pocket Codex</title><style>
+:root{color-scheme:light;--bg:#fafafa;--panel:#fff;--ink:#212126;--sub:#6c6c76;--line:#e6e6ea;--hover:#f2f2f5;--brand:#6750c8;--tint:#efebff;--ok:#128466;--warning:#b44c23;--bad:#c53b3b;--wash:#e5f5ef;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}
+:root[data-theme=dark]{color-scheme:dark;--bg:#1c1b21;--panel:#24232b;--ink:#f4f3f8;--sub:#aaa8b7;--line:#383740;--hover:#34333e;--brand:#b5a5ff;--tint:#39334e;--ok:#68d9b0;--bad:#ff9694;--wash:#203e38;--warning:#f5b47b}
+*{box-sizing:border-box}body{background:var(--bg);color:var(--ink);margin:0}main{width:min(100%,780px);margin:auto;padding:clamp(20px,4.2vw,46px) clamp(16px,4vw,38px) 70px}
+button{cursor:pointer;background:transparent;border:1px solid var(--line);border-radius:9px;padding:8px 13px;color:inherit;font:500 13px/1.4 inherit;font-family:inherit;font-size:13px;flex-shrink:0;transition:background .15s}button:hover{background:var(--hover)}button:disabled{cursor:default;opacity:.48}button:focus-visible{outline:3px solid var(--brand);outline-offset:3px}[hidden]{display:none!important}h1,h2,p{margin:0}h1{font-size:25px;line-height:1.35;letter-spacing:-.6px;font-weight:650}h2{font-size:14px;font-weight:600;margin:24px 0 9px 2px}header,.row,.line,.actions,.label{display:flex;align-items:center}header,.line{justify-content:space-between;gap:10px}header{margin-bottom:22px}header p{margin-top:4px}p,.sub{color:var(--sub);font-size:13px;overflow-wrap:anywhere}svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;width:21px;height:21px;display:block;flex-shrink:0}#refresh{display:flex;align-items:center;gap:6px;border-color:transparent;color:var(--sub);padding:8px}#refresh svg{width:16px;height:16px}.card{border:1px solid var(--line);background:var(--panel);border-radius:16px;overflow:hidden}.row{gap:15px;padding:17px 20px}.row+.row,.line+.line{border-top:1px solid var(--line)}.row>svg{color:var(--sub);width:19px}.copy{flex:1;min-width:0}.copy p{margin-top:4px;line-height:1.5}.copy b{font-size:14px;font-weight:550}.hero .row{padding-block:21px}.hero .copy b{font-size:16px;font-weight:600}.mark{display:grid;place-items:center;width:44px;height:44px;border-radius:14px;color:var(--brand);background:var(--tint);flex-shrink:0}.mark svg{width:27px;height:27px}
+.switch{width:43px;height:25px;border:none;border-radius:20px;background:#92919b;padding:3px;display:flex;align-items:center}.switch:after{content:'';height:19px;width:19px;background:#fff;box-shadow:0 1px 3px #0002;border-radius:50%;transition:transform .18s}.switch[aria-checked=true]{background:#7459df}.switch[aria-checked=true]:after{transform:translateX(18px)}
+.details{margin:0 20px;border-top:1px solid var(--line);padding:6px 0 8px}.line{padding:11px 0;font-size:13px;flex-wrap:wrap}.line+.line{border:0}.label{gap:9px;color:var(--sub)}.label svg{width:16px;height:16px}.dot{display:inline-flex;align-items:center;gap:7px}.dot:before{content:'';width:7px;height:7px;background:currentColor;border-radius:50%}.dot[data-ok=true]{color:var(--ok)}.dot[data-ok=false]{color:var(--sub)}.actions{gap:8px;justify-content:flex-end;flex-wrap:wrap}.danger{color:var(--bad)}.plain{border-color:transparent;color:var(--brand);padding:5px 4px}#state{font-size:12px;display:inline-flex;background:var(--hover);padding:3px 9px;border-radius:20px;margin-left:8px;vertical-align:2px;font-weight:500}#state[data-ok=true]{color:var(--ok);background:var(--wash)}#error{color:var(--warning);margin:0 0 14px;font-size:13px}#error:empty{display:none}#url{user-select:all;overflow-wrap:anywhere;font-size:13px}#qrBox{text-align:center;border-top:1px solid var(--line);padding:16px}canvas{width:min(100%,235px);image-rendering:pixelated;border-radius:6px}#confirmBox{padding:16px 20px;border-top:1px solid var(--line)}#confirmBox .actions{margin-top:12px}#confirm{background:#bc3939;color:white;border-color:transparent}.fine{font-size:12px;margin:10px 2px 0}#updated{text-align:center;margin-top:18px;color:var(--sub);font-size:12px}#pairRow{flex-wrap:wrap}#pairRow .copy{min-width:145px}
+@media(max-width:480px){main{padding-top:18px}h1{font-size:22px}header{margin-bottom:16px}.row{padding:15px;gap:10px}.row>svg{display:none}.hero .row{padding:16px 14px}.mark{width:36px;height:36px;border-radius:11px}.mark svg{width:22px;height:22px}.details{margin:0 15px}.copy p,p,.line,#url{font-size:12px}#state{display:block;margin:5px 0 0;width:fit-content}.line{gap:5px}.line:last-child{align-items:flex-start}.hero .copy b{font-size:15px}h2{margin-top:18px}#pairRow .actions{margin-left:auto}button{padding:8px 10px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+#ask,#pad,#startupAsk{padding:16px 20px;border-top:1px solid var(--line)}#startupAsk{margin-top:8px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}#ask .actions,#pad .actions,#startupAsk .actions{margin-top:10px}#pad select,#pad textarea{display:block;width:100%;min-width:0;font:inherit;border-radius:10px;padding:10px;color:var(--ink);background:var(--bg);border:1px solid var(--line);margin-bottom:10px}#pad textarea{min-height:120px;resize:vertical}
+</style></head><body>
+<main><header><div><h1>手机连接</h1><p>管理手机对这台电脑的访问</p></div><button id="refresh"><svg viewBox="0 0 24 24"><path d="M20 5v6h-6M4 19v-6h6M5 8a8 8 0 0 1 15 3M4 13a8 8 0 0 0 15 3"/></svg>刷新</button></header>
+<div id="error" role="alert"></div>
+<div class="card hero">
+<div class="row"><span class="mark"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="15" height="12" rx="2"/><path d="M9 16v4m-4 0h7"/><rect x="14" y="9" width="8" height="13" rx="1.6" fill="var(--tint)"/><path d="M17 19h2"/></svg></span>
+<div class="copy"><b>允许手机连接</b><span id="state" role="status">读取中</span><p id="hint">正在获取这台电脑的连接状态…</p></div>
+<button class="switch" role="switch" id="access" aria-checked="false" aria-label="允许手机连接" disabled></button></div>
+<div class="details"><div class="line"><span class="label"><svg viewBox="0 0 24 24"><path d="M9 15l6-6m-4-3 2-2a5 5 0 0 1 7 7l-3 3m-4 4-2 2a5 5 0 0 1-7-7l3-3"/></svg>远程通道</span><div class="actions"><span id="relay" class="dot">检测中</span><button id="retry" class="plain" disabled>重新连接</button></div></div>
+<div class="line" id="backendLine"><span class="label"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h1M7 17.5h1"/></svg>Codex 后台</span><div class="actions"><span id="backend" class="dot">检测中</span><button id="probe" class="plain" disabled>检测共享</button></div></div>
+<p id="backendHint" role="status" style="font-size:12px;margin:-3px 0 8px"></p>
+<div class="line"><span class="label"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18Z"/></svg>手机浏览器</span><span id="browser" class="dot">—</span></div>
+<div class="line"><span class="label"><svg viewBox="0 0 24 24"><rect x="5.5" y="2" width="13" height="20" rx="3"/><path d="M10 18.5h4"/></svg>主屏幕应用</span><span id="home" class="dot">—</span></div></div></div>
+<h2>设备配对</h2><div class="card"><div class="row" id="pairRow"><svg viewBox="0 0 24 24"><path d="m12 2 8 3v7c0 5-5 8-8 10-3-2-8-5-8-10V5zM8 12l3 3 5-6"/></svg><div class="copy"><b id="pair">检查配对状态…</b><p id="until"></p></div>
+<div class="actions"><button class="danger" id="forget" hidden>解除配对</button><button id="show" hidden>显示配对码</button></div></div>
+<div id="confirmBox" hidden><b>解除这台电脑的手机配对？</b><p>手机浏览器和主屏幕应用都会断开，旧配对将失效。已同步的临时草稿和手机推送订阅也会清除。下次需要重新扫码。</p><div class="actions"><button id="cancel">取消</button><button id="confirm">确认解除配对</button></div></div>
+<div id="qrBox" hidden><canvas id="qr" aria-label="手机配对二维码"></canvas><p>请用自己的手机扫码。请勿分享二维码，60 秒后自动隐藏。</p></div>
+<div class="row"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18Z"/></svg><div class="copy"><b>手机访问地址</b><p id="url">—</p></div></div></div>
+<h2>手机通知</h2><div class="card">
+<div class="row"><svg viewBox="0 0 24 24"><path d="M4 17h16l-2-3V9a6 6 0 0 0-12 0v5zM10 20a2 2 0 0 0 4 0"/></svg><div class="copy"><b>任务结束</b><p>手机发起的任务完成、失败或中断时提醒。</p></div><button class="switch" role="switch" aria-label="任务结束" id="notify_tasks" aria-checked="false" disabled></button></div>
+<div class="row"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="17" rx="3"/><rect x="8" y="2" width="8" height="6" rx="2" fill="var(--panel)"/><path d="m8 14 3 3 5-6"/></svg><div class="copy"><b>审批提醒</b><p>有操作需要你批准时提醒，仍由你决定是否允许。</p></div><button class="switch" role="switch" aria-label="审批提醒" id="notify_approvals" aria-checked="false" disabled></button></div></div>
+<p id="push" class="fine"></p><h2>连接方式</h2><div class="card">
+<div class="row"><svg viewBox="0 0 24 24"><path d="M9 15l6-6m-4-3 2-2a5 5 0 0 1 7 7l-3 3m-4 4-2 2a5 5 0 0 1-7-7l3-3"/></svg><div class="copy"><b>固定入口</b><p id="configNote">管理 GitHub Pages、Secret Gist 和令牌。</p></div><button id="configure" disabled>配置</button></div>
+<div class="row"><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h4v4m-7 0v-1"/></svg><div class="copy"><b>仅本次扫码</b><p id="tempNote">无需 GitHub 配置，结束后二维码失效。</p></div><button id="temporary" disabled>开始</button></div>
+<div class="row" id="clearRow" hidden><div class="copy"><b>清除本机配置</b><p>移除固定入口、令牌和配对，保留 GitHub 上的文件。</p></div><button class="danger" id="clear_config" disabled>清除</button></div>
+<div id="ask" hidden><b id="question"></b><p id="detail"></p><div class="actions"><button id="back">取消</button><button id="proceed">确认</button></div></div>
+</div>
+<h2>电脑偏好</h2><div class="card">
+<div class="row"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg><div class="copy"><b>登录 Windows 后启动</b><p id="runNote">后台运行插件，沿用「允许手机连接」的设置。</p></div><button class="switch" role="switch" id="startup" aria-label="登录 Windows 后启动" aria-checked="false" disabled></button></div>
+<div class="row"><svg viewBox="0 0 24 24"><path d="M13 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M17 3l4 4-10 10-5 1 1-5z"/></svg><div class="copy"><b>同步草稿</b><p>编辑手机上未发送的文字，自动保存。</p></div><button id="draft" disabled>打开</button></div>
+<div id="pad" hidden><select aria-label="手机草稿" id="draftList"></select><div id="editor"></div><p id="draftInfo" role="status"></p><div class="actions" id="conflict" hidden><button id="reloadDraft">读取手机内容</button><button id="keepDraft">保留电脑内容</button></div></div></div>
+<div id="startupAsk" hidden><b>登录后自动运行插件后台？</b><p>即使尚未打开 Codex，也会按你保存的设置启动手机连接。</p><div class="actions"><button id="skip">取消</button><button id="allowStart">确认开启</button></div></div>
+<div id="updated" role="status"></div></main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+let rpcId=0,mode='',finished=false,connecting=false;const waiting=new Map();
+function theme(c={}){document.documentElement.dataset.theme=c.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');if(c.safeAreaInsets)document.body.style.padding=['top','right','bottom','left'].map(k=>(Number(c.safeAreaInsets[k])||0)+'px').join(' ')}
+theme();
+function post(payload){parent.postMessage({jsonrpc:'2.0',...payload},'*')}
+function rpc(method,params,timeout=90000){return new Promise((resolve,reject)=>{let id=++rpcId;let timer=setTimeout(()=>{waiting.delete(id);reject(Error('未收到回执，请先刷新核对，避免重复操作。'))},timeout);waiting.set(id,{resolve,reject,timer});post({id,method,params})})}
+addEventListener('message',e=>{
+ if(e.source!==parent||e.data?.jsonrpc!=='2.0')return;
+ const m=e.data;
+ if(m.method==='ui/notifications/host-context-changed')theme(m.params);
+ if(m.method==='ui/resource-teardown'){finished=true;hideQR();closePad();clearTimeout(timer);post({id:m.id,result:{}});return}
+
+ if(m.method||!waiting.has(m.id))return;
+ const w=waiting.get(m.id);waiting.delete(m.id);clearTimeout(w.timer);
+ if(m.error)w.reject(Error(m.error.message));else w.resolve(m.result);
+});
+
+let current=null,busy=false,timer,qrTimer;
+const switches=['access','notify_tasks','notify_approvals'];
+function dot(id,label,on){$(id).textContent=label;$(id).dataset.ok=String(on)}
+function hideQR(){clearTimeout(qrTimer);$('qrBox').hidden=true;$('qr').width=1;$('show').textContent='显示配对码'}
+function pending(value){
+ busy=value;
+ for(const id of [...switches,'retry','probe','forget','show','confirm','refresh','configure','temporary','clear_config','startup','draft','proceed','allowStart'])$(id).disabled=value||(!current&&id!=='refresh');
+ if(current){
+   if(current.editing)for(const id of [...switches,'retry','probe','forget','confirm','startup','allowStart','proceed'])$(id).disabled=true;
+   $('configure').disabled=$('clear_config').disabled=value||current.editing||current.temporary;
+   $('temporary').disabled=value||current.editing;
+   $('startup').disabled=value||current.editing||current.startup==='other';
+   $('probe').disabled=value||current.editing||current.shared_check==='checking'||!current.connected;
+   $('draft').disabled=value||!current.relay_ready;
+   $('show').disabled=value||!current.relay_ready;$('access').disabled=value||current.editing||current.phase==='unconfigured'}
+}
+function render(s){
+ if(!s||!s.phase||!s.revision)throw Error('桌面后台仍为旧版本，请重新加载 Pocket Codex。');
+ if(current?.revision!==s.revision||!s.paired)$('confirmBox').hidden=true;
+ if((s.paired&&!s.temporary)||!s.relay_ready||current?.revision!==s.revision)hideQR();
+ const previous=current;current=s;
+ const online=s.mobile_clients>0,ready=s.relay_ready;
+ const labels={paused:'已关闭',ready:online?'手机在线':'等待手机',starting:'连接中',error:'连接异常',unconfigured:'未配置'};
+ $('state').textContent=labels[s.phase]||'检测中';$('state').dataset.ok=String(ready);
+ $('hint').textContent=s.phase==='unconfigured'?'请先完成电脑端配置。':!s.enabled?'手机无法访问这台电脑。重新开启后，已有配对仍然有效。':online?'关闭后立即断开手机，保留配对和电脑端任务。':s.paired?'已配对的手机可以随时连接。关闭后保留配对。':'通道就绪后，在下方显示配对码，用手机扫码连接。';
+ $('error').textContent=s.problem||'';
+ dot('relay',({paused:'已断开',unconfigured:'未配置',starting:'正在建立',ready:'已就绪',error:'未就绪'})[s.phase]||'未知',ready);
+ const backend=s.backend_mode||(s.shared_app_server?'shared':s.connected?'private':'offline');
+ dot('backend',({offline:'未连接',private:'独立连接',shared:'共享接口',watching:'正在同步桌面任务'})[backend]||'检测中',backend==='shared'||backend==='watching');
+ const checkText={
+   pending:'正在准备检测共享服务。',checking:'正在检查本机共享服务…',
+   disabled:'本机已关闭共享检测。',missing:'桌面端未提供共享接口。可继续查看和排队，桌面任务请在电脑审批。',
+   busy:'有任务、排队消息或未释放的对话，空闲后自动重试。',
+   unavailable:'共享接口暂时无法连接，将自动重试。',timeout:'共享服务响应超时，将自动重试。',
+   unverified:'未核对到同一账号下已加载的桌面对话，保留当前连接。',
+   loaded:'共享服务已加载桌面对话。手机打开执行中的原对话后，可同步支持的任务。',
+   socket:'共享接口已连通，尚未核对到已加载的桌面对话。'
+ };
+ const hint=backend==='offline'?'开启手机连接后自动检测。':backend==='watching'?'已核对到当前桌面任务，审批和停止以手机显示的操作为准。':checkText[s.shared_check]||'当前后台需要重新加载才能检测共享。';
+ const stamp=s.shared_checked_at?' · '+new Date(s.shared_checked_at*1000).toLocaleTimeString('zh-CN',{hour12:false}):'';
+ $('backendHint').textContent=hint+stamp;
+ $('probe').hidden=!s.backend_mode||backend==='offline'||s.shared_check==='disabled';
+ $('probe').textContent=s.shared_check==='checking'?'检测中…':'检测共享';
+ $('retry').hidden=!s.enabled||s.phase==='unconfigured';
+ for(const id of ['browser','home']){const on=s.surfaces.includes(id);dot(id,on?'在线':s.enabled?'离线':'已断开',on)}
+ for(const id of switches)$(id).setAttribute('aria-checked',String(id==='access'?s.enabled:s[id]));
+ $('pair').textContent=s.paired?'手机已配对':'尚未配对';
+ $('until').textContent=s.paired?'有效期至 '+new Date(s.expires_at*1000).toLocaleString('zh-CN',{year:'numeric',month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}):s.enabled?'首次连接需使用手机扫码。':'开启手机连接后可重新配对。';
+ $('forget').hidden=!s.paired;$('show').hidden=s.paired||!s.enabled;
+ $('url').textContent=s.mobile_url||'未配置';
+ $('push').textContent=!s.enabled?'连接已关闭，通知偏好将保留。':s.subscribed?'手机已订阅推送。':'接收提醒还需在手机端开启通知权限和推送订阅。';
+ if(previous?.revision!==s.revision){$('ask').hidden=true;$('startupAsk').hidden=true}
+ const temp=!!s.temporary;
+ $('configure').textContent=s.editing?'配置中…':s.configured?'修改':'配置';
+ $('configNote').textContent=s.editing?'请在本机弹窗中编辑，保存后自动刷新。':s.editor_note||'管理 GitHub Pages、Secret Gist 和令牌。';
+ $('clearRow').hidden=!s.has_config;
+ $('temporary').textContent=temp?'结束':'开始';
+ $('tempNote').textContent=temp?'正在使用单次连接。结束后可重新开启固定入口。':'无需 GitHub 配置，结束后二维码失效。';
+ $('startup').setAttribute('aria-checked',String(s.startup==='on'));
+ $('runNote').textContent=s.startup==='other'?'检测到同名启动项，未覆盖。':'后台运行插件，沿用「允许手机连接」的设置。';
+ if(temp){
+    $('hint').textContent='正在使用单次扫码。断开后需重新扫码，原固定配对将保留。';
+    $('pair').textContent='单次扫码';$('until').textContent='请仅用自己的手机扫码，结束后立即失效。';
+    $('url').textContent='本次连接使用临时二维码';$('show').hidden=false;$('forget').hidden=true;
+    $('push').textContent='单次扫码不支持推送，通知偏好将保留。';
+ }
+ if(s.phase==='unconfigured'){
+    $('hint').textContent='请在下方配置固定入口，或选择「仅本次扫码」。';
+    $('access').setAttribute('aria-checked','false');$('show').hidden=true;
+ }
+ if(!s.relay_ready&&!$('pad').hidden){if(pad&&pad.input.value!==pad.text){clearTimeout(pad.timer);$('draftInfo').textContent='连接已关闭，请复制未保存的草稿。'}else closePad()}
+ $('updated').textContent='更新于 '+new Date().toLocaleTimeString('zh-CN',{hour12:false});
+}
+async function invoke(name,args={}){
+ const r=mode==='mcp'?await rpc('tools/call',{name,arguments:args}):await window.openai.callTool(name,args);
+ if(r?.isError)throw Error(r.content?.[0]?.text||'操作未成功。');
+ if(name==='pocket_desktop_drafts')return r?._meta?.drafts;
+ if(name==='pocket_pair_qr')return r?._meta?.matrix;
+ return r?.structuredContent??(r?.content?.[0]?.text?JSON.parse(r.content[0].text):r)
+}
+async function update(action='',extra={}){
+ if(busy||finished||!mode)return;
+ clearTimeout(timer);pending(true);
+ try{
+ if(action){hideQR();$('updated').textContent='正在应用设置…'}
+ const r=action?await invoke('pocket_settings',{action,revision:current.revision,...extra}):await invoke('pocket_status');
+ render(r)
+ }catch(e){$('error').textContent=e.message;$('updated').textContent='未确认最新状态，请刷新';}
+ finally{pending(false);schedule()}
+}
+function schedule(){clearTimeout(timer);if(!finished&&!document.hidden)timer=setTimeout(()=>update(),current?.editing?1200:current?.phase==='starting'||current?.shared_check==='checking'?2000:12000)}
+$('refresh').onclick=()=>mode?update():connect();
+$('access').onclick=()=>update(current.enabled?'disconnect':'connect');
+$('retry').onclick=()=>update('restart');
+$('probe').onclick=()=>{ $('backendHint').textContent='正在检查本机共享服务…';update('probe_shared') };
+for(const k of switches.slice(1))$(k).onclick=()=>update(k,{enabled:!current[k]});
+$('forget').onclick=()=>{$('confirmBox').hidden=false;$('cancel').focus()};
+$('cancel').onclick=()=>{$('confirmBox').hidden=true;$('forget').focus()};
+$('confirm').onclick=()=>update('revoke',{confirm:'forget-pairing'});
+$('show').onclick=async()=>{
+ if(!$('qrBox').hidden){hideQR();return}
+ pending(true);
+ try{
+ const m=await invoke('pocket_pair_qr');if(!Array.isArray(m)||!m.length||m.length>200||!m.every(row=>row.length===m.length&&/^[01]+$/.test(row)))throw Error('暂时不能生成配对码，请刷新。');
+ if(document.hidden||finished)return;
+ const c=$('qr'),ctx=c.getContext('2d');c.width=c.height=m.length*6;
+ ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height);ctx.fillStyle='black';m.forEach((s,y)=>[...s].forEach((a,x)=>{if(a==='1')ctx.fillRect(x*6,y*6,6,6)}));
+ $('qrBox').hidden=false;$('show').textContent='隐藏配对码';qrTimer=setTimeout(hideQR,60000)
+ }catch(e){$('error').textContent=e.message}finally{pending(false);schedule()}
+};
+$('configure').onclick=()=>update('configure');
+$('startup').onclick=()=>{if(current.startup==='on')update('startup',{enabled:false});else{$('startupAsk').hidden=false;$('skip').focus()}};
+$('skip').onclick=()=>$('startupAsk').hidden=true;
+$('allowStart').onclick=()=>update('startup',{enabled:true,confirm:'enable-startup'});
+function ask(action,title,detail,confirm){
+ $('question').textContent=title;$('detail').textContent=detail;$('ask').hidden=false;
+ $('proceed').className=action==='clear_config'?'danger':'plain';
+ $('proceed').onclick=()=>update(action,{confirm});$('back').focus();
+}
+$('back').onclick=()=>$('ask').hidden=true;
+$('temporary').onclick=()=>current.temporary?update('disconnect'):ask('temporary','开始单次扫码？','固定入口会暂停，原配对保留。扫码的设备可以访问电脑对话和文件，请仅用自己的手机。结束后需手动开启固定入口。','start-temporary');
+$('clear_config').onclick=()=>ask('clear_config','清除配置并断开手机？','这会移除本机令牌、配对、临时草稿和推送订阅。下次需要重新填写并扫码。','clear-local-config');
+let pad=null;
+function closePad(){
+ clearTimeout(pad?.timer);pad=null;$('pad').hidden=true;$('draft').textContent='打开';$('editor').replaceChildren();$('draftList').replaceChildren();$('draftInfo').textContent='';$('conflict').hidden=true;
+}
+function scheduleDraft(d,delay=1400){
+ clearTimeout(d.timer);if(pad===d&&!document.hidden&&!d.conflict)d.timer=setTimeout(()=>syncDraft(d),delay);
+}
+async function syncDraft(d,force=false){
+ if(d!==pad||d.busy)return;
+ clearTimeout(d.timer);d.busy=true;
+ const input=d.input, value=input.value, save=d.rev!=null&&value!==d.text&&!force;
+ const args=d.id?{thread_id:d.id}:{};
+ if(save)Object.assign(args,{text:value,revision:d.rev});
+ $('draftList').disabled=true;
+ try{
+  const data=await invoke('pocket_desktop_drafts',args);
+  if(pad!==d)return;
+  if(!data?.rows)throw Error('请重新加载插件。');
+  $('draftList').replaceChildren(...data.rows.map(r=>new Option(r.title,r.id)));
+  const r=data.draft;
+  if(!r){
+   if(input.value!==d.text){d.conflict=true;$('draftInfo').textContent='手机草稿已关闭，请复制尚未同步的文字。';return}
+   d.id='';d.rev=null;input.value=d.text='';input.disabled=true;
+   $('draftInfo').textContent='在手机上输入文字后，草稿会出现在这里。';return
+  }
+  d.id=data.id;$('draftList').value=d.id;input.disabled=false;
+  if(r.conflict||(!save&&!force&&d.rev!=null&&d.rev!==r.rev&&input.value!==d.text&&input.value!==r.text)){
+   d.conflict=true;d.other=r;$('conflict').hidden=false;$('draftInfo').textContent='手机也修改了草稿，请选择要保留的内容。';return
+  }
+  if(!save&&(force||input.value===d.text)&&input.value!==r.text)input.value=r.text;
+  d.text=r.text;d.rev=r.rev;d.conflict=false;$('conflict').hidden=true;
+  $('draftInfo').textContent=input.value===d.text?'已同步 · 不会自动发送':'正在保存…';
+ }catch(e){if(pad===d){$('draftInfo').textContent=e.message;if(d.rev!=null)d.input.disabled=false}}
+ finally{d.busy=false;if(pad===d){$('draftList').disabled=false;scheduleDraft(d,input.value===d.text?1400:500)}}
+}
+$('draft').onclick=()=>{
+ if(pad){if(pad.busy||pad.input.value!==pad.text){$('draftInfo').textContent='请等草稿同步，或先复制未保存的文字。';return}closePad();return}
+ const input=document.createElement('textarea');input.maxLength=12000;input.placeholder='等待手机草稿…';input.setAttribute('aria-label','编辑同步草稿');input.disabled=true;
+ $('editor').append(input);$('pad').hidden=false;$('draft').textContent='收起';
+ const d=pad={id:'',rev:null,text:'',input};
+ input.oninput=()=>{if(!d.conflict){$('draftInfo').textContent='正在保存…';scheduleDraft(d,420)}};
+ syncDraft(d);
+};
+$('draftList').onchange=()=>{
+ const d=pad;if(!d)return;
+ if(d.busy||d.input.value!==d.text||d.conflict){$('draftList').value=d.id;$('draftInfo').textContent='请先处理当前草稿。';return}
+ d.id=$('draftList').value;d.input.disabled=true;d.input.value=d.text='';d.rev=null;syncDraft(d,true);
+};
+$('reloadDraft').onclick=()=>{const d=pad;d.conflict=false;d.input.disabled=true;syncDraft(d,true)};
+$('keepDraft').onclick=()=>{const d=pad;d.rev=d.other.rev;d.text=d.other.text;d.conflict=false;syncDraft(d)};
+document.addEventListener('visibilitychange',()=>{if(document.hidden){hideQR();clearTimeout(timer);clearTimeout(pad?.timer)}else{update();if(pad)scheduleDraft(pad,50)}});
+async function connect(){
+ if(connecting)return;connecting=true;
+ try{
+ if(parent!==window){
+ try{const r=await rpc('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'pocket-codex',version:'0.5.2'},appCapabilities:{}},4500);
+ theme(r.hostContext);mode='mcp';post({method:'ui/notifications/initialized',params:{}})}
+ catch(e){if(!window.openai?.callTool)throw e}
+ }
+ if(!mode&&window.openai?.callTool)mode='legacy';
+ if(!mode)throw Error('请在 Codex 左侧打开 Pocket Codex。');
+ await update()
+ }catch(e){$('error').textContent=e.message}finally{connecting=false}
+}
+connect();
+</script></body></html>

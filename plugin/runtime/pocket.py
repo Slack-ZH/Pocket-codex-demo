@@ -3,15 +3,12 @@ import sys, os, asyncio, base64, json, time, secrets, contextlib, re, threading,
 from pathlib import Path
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT/'vendor'))
-import tkinter as tk
-from tkinter import messagebox
 import qrcode
 from aiohttp import web, WSMsgType
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.exceptions import InvalidTag
 from bridge import Bridge, Friendly
 from push_alerts import Push
-from desktop_options import install_controls
 from pairing import Pairing
 from locator import advertise, Store, settings
 
@@ -223,152 +220,3 @@ class Host:
             if self.runner:await self.runner.cleanup()
             if not keep_bridge:await self.bridge.close()
             self.ui.put(('ended',''))
-
-def run_window():
-    import ctypes
-    with contextlib.suppress(Exception):ctypes.windll.shcore.SetProcessDpiAwareness(1)
-    mutex=ctypes.windll.kernel32.CreateMutexW
-    mutex.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_wchar_p];mutex.restype=ctypes.c_void_p
-    guard=mutex(None,False,'Local\\PocketCodexSingleV2')
-    if guard and ctypes.windll.kernel32.GetLastError()==183:
-        messagebox.showinfo('Pocket Codex','已在运行，请查看原窗口。');return
-    root=tk.Tk();root.title('Pocket Codex');root.resizable(False,False);root.configure(bg='white')
-    scale=max(1,root.winfo_fpixels('1i')/96)
-    store=Store();cfg=None;host=None;closing=False;menu_after=False
-    q=queue.Queue()
-    font='Microsoft YaHei UI'
-    def box(parent=root):
-        return tk.Frame(parent,bg='white')
-    def label(parent,text,size=10,fg='#65756F',bold=False):
-        return tk.Label(parent,text=text,bg='white',fg=fg,font=(font,size,'bold' if bold else 'normal'),justify='left')
-    def button(parent,text,cmd,primary=False):
-        return tk.Button(parent,text=text,command=cmd,relief='flat',bd=0,padx=12,pady=8,font=(font,10),
-                         bg='#096B55' if primary else '#EFF4F2',fg='white' if primary else '#153B31',cursor='hand2')
-    label(root,'Pocket Codex',19,'#19372C',True).pack(pady=(20,6))
-    body=box();body.pack(padx=24,pady=(4,22))
-    menu=box(body);active=box(body)
-    label(menu,'GitHub Pages 固定入口',12,'#153B31',True).pack(anchor='w',pady=(8,4))
-    label(menu,'配置后首次扫码绑定 30 天。也可以直接使用单次扫码。',9).pack(anchor='w')
-    fields=[]
-    for title,example in [('Pages 首页','https://用户名.github.io/pocket-codex/'),('Secret Gist ID','Gist 地址末尾的 ID'),('GitHub Token','经典令牌，仅勾选 gist，保存在当前 Windows 账户')]:
-        label(menu,title,10,'#19372C',True).pack(anchor='w',pady=(12,3))
-        ent=tk.Entry(menu,width=42,font=(font,10),relief='solid',bd=1,show='*' if len(fields)==2 else '')
-        ent.pack(fill='x',ipady=6)
-        helptext=label(menu,example,9);helptext.pack(anchor='w',pady=(2,0))
-        fields.append(ent)
-    foot=box(menu);foot.pack(fill='x',pady=(18,6))
-    def setup():
-        nonlocal host,menu_after
-        host=None;menu_after=False;active.pack_forget();menu.pack()
-        for e in fields:e.delete(0,'end')
-        if cfg:
-            fields[0].insert(0,cfg.pages);fields[1].insert(0,cfg.gid)
-        helptext.configure(text='已保存 Token，留空沿用。输入新令牌即可更换。' if cfg else '经典令牌，仅勾选 gist。用 Windows DPAPI 加密保存。')
-        clear.configure(state='normal' if cfg or store.file.exists() or store.device.exists() else 'disabled')
-        unlink.configure(state='normal' if store.device.exists() else 'disabled')
-    def save():
-        nonlocal cfg
-        try:
-            nxt=settings(fields[0].get(),fields[1].get(),fields[2].get().strip() or (cfg.token if cfg else ''))
-            if not cfg or cfg.binding!=nxt.binding:
-                if store.device.exists() and not messagebox.askyesno('更换地址','修改入口或 Gist 将撤销原设备，继续吗？'):return
-                Pairing(store.device).revoke()
-            store.save(nxt);cfg=nxt
-        except ValueError as e:messagebox.showerror('请检查配置',str(e));return
-        except OSError:messagebox.showerror('保存失败','请检查当前 Windows 账户的本地应用数据目录。');return
-        fields[2].delete(0,'end');start(cfg)
-    def forget(all_config=False):
-        nonlocal cfg
-        if not messagebox.askyesno('确认操作','清除本地配置并撤销手机绑定？' if all_config else '撤销旧手机的绑定？'):return
-        try:
-            Pairing(store.device).revoke()
-            Push(store.device.with_name('notifications-v3.bin')).reset()
-            if all_config:store.save(None);cfg=None
-        except OSError:messagebox.showerror('操作失败','无法修改本地配置。');return
-        setup()
-    button(foot,'仅本次扫码',lambda:start(None)).pack(side='left')
-    button(foot,'保存并启动',save,True).pack(side='right')
-    clean=box(menu);clean.pack(fill='x',pady=(4,0))
-    unlink=button(clean,'撤销绑定',forget);unlink.pack(side='left')
-    clear=button(clean,'清除配置',lambda:forget(True));clear.pack(side='right')
-    status=label(active,'准备中',10,'#08765F');status.pack()
-    mode=label(active,'',9);mode.pack()
-    width=round(280*scale)
-    canvas=tk.Canvas(active,width=width,height=width,bg='white',bd=0,highlightthickness=0)
-    canvas.pack(pady=6,padx=16)
-    caption=label(active,'',11,'#19372C',True);caption.pack()
-    label(active,'请勿分享二维码。退出将关闭本次远程入口。',9).pack(pady=(6,14))
-    actions=box(active);actions.pack()
-    def draw(url):
-        canvas.delete('all');qr=qrcode.QRCode(border=4,error_correction=qrcode.constants.ERROR_CORRECT_M)
-        qr.add_data(url);qr.make(fit=True);cells=qr.get_matrix();n=len(cells);px=width//n;pad=(width-px*n)//2
-        for y,row in enumerate(cells):
-            for x,black in enumerate(row):
-                if black:canvas.create_rectangle(pad+x*px,pad+y*px,pad+(x+1)*px,pad+(y+1)*px,fill='#102621',outline='')
-    def start(config):
-        nonlocal host
-        fields[2].delete(0,'end');menu.pack_forget();active.pack()
-        canvas.delete('all');left.configure(state='disabled',text='刷新二维码')
-        mid.configure(state='normal');caption.configure(text='固定入口 · 30 天' if config else '仅本次扫码')
-        mode.configure(text='')
-        status.configure(text='正在准备…',fg='#08765F')
-        host=Host(q,config,store)
-        threading.Thread(target=asyncio.run,args=(host.run(),),daemon=True).start()
-    def reset():
-        if left.cget('text')=='重试启动':start(host.cfg);return
-        if left.cget('text')=='重试发布':
-            if host.loop and not host.loop.is_closed():host.loop.call_soon_threadsafe(host.renew.set)
-            return
-        if host.cfg and host.pair.valid() and not messagebox.askokcancel('撤销并重新配对','旧手机将立即失去访问权限，需要重新扫码。继续吗？'):return
-        canvas.delete('all');left.configure(state='disabled');host.restart.set()
-    def close(to_menu=False):
-        nonlocal closing,menu_after
-        if not host or left.cget('text')=='重试启动':
-            if to_menu:setup()
-            else:root.destroy()
-            return
-        if host.bridge.active and not messagebox.askokcancel('断开远程','有任务在执行，退出可能中断任务。继续吗？'):return
-        closing=not to_menu;menu_after=to_menu;host.stop.set()
-        status.configure(text='正在断开…');canvas.delete('all')
-        left.configure(state='disabled');mid.configure(state='disabled')
-    left=button(actions,'刷新二维码',reset);left.pack(side='left',padx=3)
-    mid=button(actions,'停止与设置',lambda:close(True));mid.pack(side='left',padx=3)
-    button(actions,'停止并退出',close,True).pack(side='left',padx=3)
-    install_controls(root,active,lambda:host)
-    def pump():
-        while not q.empty():
-            kind,data=q.get_nowait()
-            if kind=='ended':
-                if closing:root.destroy();return
-                if menu_after:setup()
-                else:left.configure(text='重试启动',state='normal')
-            elif not closing and not menu_after and host:
-                if kind=='connection':mode.configure(text=data)
-                if kind=='qr':
-                    caption.configure(text='用手机相机扫码，在浏览器中打开')
-                    draw(data);left.configure(state='normal',text='刷新二维码')
-                    status.configure(text='等待手机连接',fg='#08765F')
-                if kind=='remembered':
-                    canvas.delete('all')
-                    canvas.create_oval(width*.27,width*.24,width*.73,width*.70,fill='#E4F5ED',outline='')
-                    canvas.create_line(width*.39,width*.47,width*.47,width*.55,width*.62,width*.39,width=max(4,int(5*scale)),fill='#096B55',capstyle='round',joinstyle='round')
-                    canvas.create_text(width/2,width*.83,text='已配对  ·  30 天有效',fill='#16372D',font=(font,11,'bold'))
-                    caption.configure(text='有效期至 '+data)
-                    left.configure(state='normal',text='撤销并重配');status.configure(text='手机已连接' if host.clients else '地址已更新，打开固定网址即可',fg='#08765F')
-                if kind=='state':
-                    if data=='正在更新加密地址…':canvas.delete('all');left.configure(state='disabled')
-                    status.configure(text=data,fg='#08765F')
-                if kind in ('error','failed'):
-                    canvas.delete('all');status.configure(text=data,fg='#B44534')
-                    if kind=='failed':
-                        caption.configure(text='两分钟后重试，或点「停止与设置」')
-                        left.configure(state='normal',text='重试发布')
-        root.after(150,pump)
-    try:cfg=store.load()
-    except (OSError,ValueError,TypeError,KeyError):
-        messagebox.showwarning('配置不可用','无法解密或读取配置，请重新填写。',parent=root)
-    root.protocol('WM_DELETE_WINDOW',close)
-    if cfg:start(cfg)
-    else:setup()
-    pump();root.mainloop()
-if __name__=='__main__':run_window()

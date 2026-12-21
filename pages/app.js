@@ -1,23 +1,26 @@
 'use strict';
 const $=id=>document.getElementById(id), encoder=new TextEncoder(),decoder=new TextDecoder()
 let paired=false, ws=null, current='', activeView='gate', snapshot=null, busy=false, reading=false, retryTimer, delay=1200,toastTimer, lastHash='', userClosed=false, tick=0
-const paletteKey='pocket-codex-palette'
-const paletteNames={blue:'蓝白',green:'原版墨绿'}
+const paletteKey='pocket-codex-palette-v46'
+const paletteNames={white:'云白',blue:'蓝白',green:'原版墨绿'}
 function setPalette(choice){
-  const name=choice==='green'?'green':'blue'
+  const name=choice==='green'||choice==='blue'?choice:'white'
   document.documentElement.dataset.palette=name
-  document.querySelector('meta[name="theme-color"][media*="dark"]').content=name==='green'?'#121b18':'#101c30'
+  document.querySelector('meta[name="theme-color"][media*="dark"]').content=name==='white'?'#ffffff':name==='green'?'#121b18':'#101c30'
   $('palette').setAttribute('aria-label','配色设置，当前为'+paletteNames[name])
   for(const b of document.querySelectorAll('.paletteOption'))b.setAttribute('aria-pressed',String(b.dataset.choice===name))
 }
 let savedPalette
-try{savedPalette=localStorage.getItem(paletteKey)}catch{}
+try{
+  savedPalette=localStorage.getItem(paletteKey)
+  if(!savedPalette&&localStorage.getItem('pocket-codex-palette')==='green')savedPalette='green'
+}catch{}
 setPalette(savedPalette)
 window.addEventListener('storage',e=>{if(e.key===paletteKey)setPalette(e.newValue)})
 $('palette').onclick=()=>{
   const body=sheet('配色设置')
   const group=el('div','paletteChoices','')
-  const note=el('p','','明暗跟随系统，配色保存在当前浏览器。')
+  const note=el('p','','云白始终保持浅色，其他配色跟随系统。')
   note.setAttribute('role','status')
   for(const [name,label] of Object.entries(paletteNames)){
     const option=el('button','paletteOption','')

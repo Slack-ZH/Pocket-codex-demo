@@ -405,7 +405,7 @@ pre{background:var(--code);color:var(--ink);font-size:14px;tab-size:2}
   .brand svg{width:27px;height:27px}
   #status{font-size:11px}
 }
-.paletteChoices{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:18px}
+.paletteChoices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-top:18px}
 .paletteOption{--swatch:#155cce;--bubble:#e5efff;--paper:#f4f8ff;display:grid;grid-template-columns:1fr auto;align-items:center;gap:10px 4px;padding:9px 9px 11px;border:1px solid var(--muted);border-radius:18px;text-align:left;font-size:15px}
 .paletteOption[data-choice=green]{--swatch:#07684e;--bubble:#e2f3eb;--paper:#f3f8f6}
 .paletteOption[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);color:var(--accent)}
@@ -419,4 +419,40 @@ pre{background:var(--code);color:var(--ink);font-size:14px;tab-size:2}
 @media(prefers-color-scheme:dark){
   .paletteOption[data-choice=blue]{--swatch:#87bbff;--bubble:#234872;--paper:#0b1729}
   .paletteOption[data-choice=green]{--swatch:#75ddba;--bubble:#245440;--paper:#0d1915}
+}
+
+/* Cloud white stays light, including when the OS uses dark appearance. */
+:root[data-palette=white]{
+  color-scheme:light;
+  --bg:#f8f8fc;--surface:#fff;--sheet:#fff;--ink:#10111c;--dim:#606477;
+  --muted:#e9e9f1;--accent:#1851e6;--light:#edf0ff;--wash:#f5f5fa;
+  --press:#f0f0f7;--code:#f7f7fc;--warning:#824c15;--warning-bg:#fff3da;
+  --mark-ink:#fff;--tone-189768:#285aff;--tone-16916116:#285aff12;
+  --tone-cfdad4:#dedee9;--tone-435b51:#dedee9;--tone-50a187:#9faee0;
+  --tone-237e600e:#5264be0c;--tone-539a80:#b2bde5;--tone-72877e:#bbbccc;
+}
+[data-palette=white] .brand svg{color:var(--ink)}
+[data-palette=white] .brand svg path{stroke:white}
+[data-palette=white] .brand svg circle{fill:#b7c6ff}
+[data-palette=white] :is(#back,#status.online,#palette,#pushToggle,#shareHome){color:var(--ink)}
+[data-palette=white] .thread .typeIcon{color:#52596f;background:var(--wash)}
+[data-palette=white] .thread[data-kind=mobile] .typeIcon{color:var(--accent);background:var(--wash)}
+[data-palette=white] #new{color:var(--ink);background:var(--wash);border:1px solid var(--muted)}
+[data-palette=white] #new svg{color:var(--accent)}
+[data-palette=white] .me{background:#e9edff}
+[data-palette=white] .bot{background:#f6f6fb;border-radius:18px;width:fit-content;max-width:100%;padding:10px 15px}
+[data-palette=white] .msg pre{background:#fcfcff;border:1px solid #e1e2ef;color:#171827}
+[data-palette=white] #modelBadge span{background:var(--wash);color:#43475b}
+[data-palette=white] #send:disabled{opacity:1;background:#eeeef5;color:#797e90}
+[data-palette=white] #compose:focus-within{border-color:#adb6d7}
+[data-palette=white] #sheetBody .solid{background:var(--ink)}
+.paletteOption[data-choice=white]{--swatch:#b8c6fa;--bubble:#ececf6;--paper:#fff}
+.paletteOption[data-choice=white] .paletteSample{box-shadow:inset 0 0 0 1px #e7e7ef}
+.paletteOption{min-width:0;font-size:14px;padding:8px;gap:10px 2px}
+.paletteOption b{padding-left:1px;white-space:nowrap}
+.paletteOption svg{width:17px;height:17px}
+@media(max-width:395px){
+  .paletteOption{grid-template-columns:1fr;position:relative;text-align:center}
+  .paletteOption svg{position:absolute;right:4px;top:4px;box-shadow:0 0 0 2px var(--sheet)}
+  .paletteSample{padding-inline:8px}
 }

@@ -1,0 +1,20 @@
+{
+  "name": "pocket-codex-local",
+  "interface": {
+    "displayName": "Pocket Codex Local"
+  },
+  "plugins": [
+    {
+      "name": "pocket-codex",
+      "source": {
+        "source": "local",
+        "path": "./pocket-codex"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
