@@ -4,16 +4,17 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https://api.github.com wss://*.trycloudflare.com; img-src 'self' data: blob:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="robots" content="noindex,nofollow">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-visual">
-<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#121b18" media="(prefers-color-scheme: dark)"><meta name="referrer" content="no-referrer"><title>Pocket Codex</title>
-<link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css?v=40"><script defer src="app.js?v=40"></script>
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#101c30" media="(prefers-color-scheme: dark)"><meta name="referrer" content="no-referrer"><title>Pocket Codex</title>
+<link rel="manifest" href="./manifest.webmanifest?v=43"><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css?v=43"><script defer src="app.js?v=43"></script>
 </head>
 <body>
 <main id="shell" data-view="gate">
 <header>
 <button id="back" aria-label="返回对话列表" hidden><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
-<div class="brand" id="brand"><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="11" fill="currentColor" stroke="none"/><path d="M9 12l6 6-6 6M19 24h8" stroke="white" stroke-width="2.4"/><circle cx="26" cy="11" r="2" fill="#8ce9b8" stroke="none"/></svg><b>Pocket Codex</b></div>
+<div class="brand" id="brand"><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="11" fill="currentColor" stroke="none"/><path d="M9 12l6 6-6 6M19 24h8" stroke="white" stroke-width="2.4"/><circle cx="26" cy="11" r="2" fill="#b8dcff" stroke="none"/></svg><b>Pocket Codex</b></div>
 <div id="title" hidden><b></b><small></small></div>
 <span id="status"><i></i><span>准备中</span></span>
+<button type="button" id="palette" aria-label="配色设置" aria-haspopup="dialog" title="配色设置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.6 0 2.3-1.4 1.5-2.7-1-1.7.1-3.3 2-3.3H17c2.6 0 4-1.8 4-4.2C21 6.6 17 3 12 3Z"/><g fill="currentColor" stroke="none"><circle cx="7" cy="12" r="1.3"/><circle cx="9.5" cy="8" r="1.3"/><circle cx="14.5" cy="7.8" r="1.3"/><circle cx="17.5" cy="11" r="1.3"/></g></svg></button>
 </header>
 <button id="inbox" hidden aria-live="polite"></button>
 <section id="gate" class="center">

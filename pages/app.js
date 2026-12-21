@@ -1,13 +1,48 @@
 'use strict';
 const $=id=>document.getElementById(id), encoder=new TextEncoder(),decoder=new TextDecoder()
 let paired=false, ws=null, current='', activeView='gate', snapshot=null, busy=false, reading=false, retryTimer, delay=1200,toastTimer, lastHash='', userClosed=false, tick=0
+const paletteKey='pocket-codex-palette'
+const paletteNames={blue:'蓝白',green:'原版墨绿'}
+function setPalette(choice){
+  const name=choice==='green'?'green':'blue'
+  document.documentElement.dataset.palette=name
+  document.querySelector('meta[name="theme-color"][media*="dark"]').content=name==='green'?'#121b18':'#101c30'
+  $('palette').setAttribute('aria-label','配色设置，当前为'+paletteNames[name])
+  for(const b of document.querySelectorAll('.paletteOption'))b.setAttribute('aria-pressed',String(b.dataset.choice===name))
+}
+let savedPalette
+try{savedPalette=localStorage.getItem(paletteKey)}catch{}
+setPalette(savedPalette)
+window.addEventListener('storage',e=>{if(e.key===paletteKey)setPalette(e.newValue)})
+$('palette').onclick=()=>{
+  const body=sheet('配色设置')
+  const group=el('div','paletteChoices','')
+  const note=el('p','','明暗跟随系统，配色保存在当前浏览器。')
+  note.setAttribute('role','status')
+  for(const [name,label] of Object.entries(paletteNames)){
+    const option=el('button','paletteOption','')
+    option.type='button';option.dataset.choice=name
+    option.setAttribute('aria-pressed',String(document.documentElement.dataset.palette===name))
+    const sample=el('span','paletteSample','')
+    sample.setAttribute('aria-hidden','true')
+    sample.append(el('i','',''),el('i','',''),el('i','',''))
+    option.append(sample,el('b','',label),glyph('M5 12l4.5 4.5L19 7'))
+    option.onclick=()=>{
+      setPalette(name)
+      try{localStorage.setItem(paletteKey,name);dismissSheet()}
+      catch{note.textContent='已切换配色。浏览器限制了存储，刷新后可能恢复默认。'}
+    }
+    group.append(option)
+  }
+  body.append(group,note)
+}
 const drafts=new Map()
 const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches
 let homeTop=0
 function enter(node,dx=0,dy=0,ms=218){
   if(!node.animate||reduced())return
   node.getAnimations().filter(a=>a.id==='pc-enter').forEach(a=>a.cancel())
-  node.animate([{opacity:.45,transform:'translate3d('+dx+'px,'+dy+'px,0)'},{opacity:1,transform:'translate3d(0,0,0)'}],
+  node.animate([{opacity:.84,transform:'translate3d('+dx+'px,'+dy+'px,0)'},{opacity:1,transform:'translate3d(0,0,0)'}],
     {id:'pc-enter',duration:ms,easing:'cubic-bezier(.18,.78,.25,1)'})
 }
 function show(name,fromSwipe=false){
@@ -52,7 +87,7 @@ function expandTools(open){
 }
 function layoutTools(){
   const buttons=Array.from($('tools').children).filter(b=>!b.hidden)
-  buttons.forEach((b,i)=>b.style.setProperty('--order',i))
+  buttons.forEach((b,i)=>b.style.setProperty('--order',buttons.length-1-i))
   $('tools').classList.toggle('full',buttons.length===4)
 }
 $('moreTools').onpointerdown=e=>e.preventDefault()
@@ -88,13 +123,17 @@ function layout(){
   baseline=Math.max(baseline,height,innerHeight)
   const lost=baseline-height
   const up=activeView==='chat'&&(focused||keyboard)&&lost>Math.min(110,baseline*.19)
-  const offset=Math.max(0,Math.round(vv?.offsetTop||0))
+  // Safari can report transient overshoot as the keyboard slides in.
+  const offset=Math.max(0,Math.min(Math.round(vv?.offsetTop||0),Math.max(0,innerHeight-height)))
+  const keepReading=activeView==='chat'&&!atBottom&&openingId===null
+  const top=keepReading?messages.scrollTop:0
   shell.style.setProperty('--visible',height+'px')
   shell.style.setProperty('--pan',offset+'px')
   if(up!==keyboard){
     keyboard=up;shell.classList.toggle('typing',up);expandTools(false)
   }
   shell.classList.toggle('short',up&&height<325)
+  if(keepReading)messages.scrollTop=top
   if(activeView==='chat'&&atBottom)messages.scrollTop=messages.scrollHeight
 }
 messages.addEventListener('scroll',()=>{
@@ -220,9 +259,10 @@ function renderList(threads){
   if(home.scrollTop!==top)home.scrollTop=top
   $('list').removeAttribute('aria-busy')
 }
-let pressed=null,touchRow=null,clickGuard=0
+let pressed=null,touchRow=null,clickGuard=null
 // A tap that stops inertial scrolling may never synthesize "click" on mobile.
 list.addEventListener('touchstart',e=>{
+  clickGuard=null
   const row=e.target.closest('.thread'),p=e.touches[0]
   if(row){clearTimeout(releaseTimer);holding=true}
   touchRow=row&&e.touches.length===1?{row,x:p.clientX,y:p.clientY,top:home.scrollTop,id:p.identifier,time:performance.now()}:null
@@ -237,14 +277,21 @@ list.addEventListener('touchcancel',()=>{touchRow=null;finishPress()},{passive:t
 list.addEventListener('touchend',e=>{
   const t=touchRow,p=e.changedTouches[0];touchRow=null
   finishPress()
-  if(e.target.closest('.thread'))clickGuard=performance.now()+410
-  if(!t||e.touches.length||moved(t,p)||performance.now()-t.time>580||activeView!=='home'||busy)return
+  if(!t||e.touches.length||moved(t,p)||performance.now()-t.time>580){
+    const row=e.target.closest('.thread')
+    if(row)clickGuard={row,until:performance.now()+410}
+    return
+  }
+  if(activeView!=='home'||busy)return
   if(document.elementFromPoint(p.clientX,p.clientY)?.closest('.thread')!==t.row)return
   if(e.cancelable)e.preventDefault()
+  clickGuard={row:t.row,until:performance.now()+410}
   openChat(t.row.dataset.id)
 },{passive:false})
 list.addEventListener('click',e=>{
-  if(e.detail>0&&performance.now()<clickGuard&&e.pointerType!=='mouse'){
+  if(e.detail>0&&clickGuard&&performance.now()<clickGuard.until&&
+      e.target.closest('.thread')===clickGuard.row&&e.pointerType!=='mouse'){
+    clickGuard=null
     e.preventDefault();e.stopImmediatePropagation()
   }
 },true)
@@ -342,6 +389,7 @@ async function transfer(id,files,keys){
   }
 }
 function sheet(title){
+  resetSheetDrag()
   expandTools(false)
   $('sheet').classList.remove('modelSheet')
   if(downloadURL){URL.revokeObjectURL(downloadURL);downloadURL=''}
@@ -354,36 +402,52 @@ function sheet(title){
 function dismissSheet(){
   if($('sheet').open)$('sheet').close()
 }
-let sheetDrag=null
-$('sheet').addEventListener('touchstart',e=>{
-  if(!$('sheet').classList.contains('modelSheet')||e.touches.length!==1)return
-  const p=e.touches[0],r=$('sheet').getBoundingClientRect()
-  if(p.clientY<r.top||$('sheet').scrollTop>0)return
-  sheetDrag={id:p.identifier,y:p.clientY,dy:0,moved:false}
+const panel=$('sheet')
+let sheetDrag=null,sheetTimer=0
+function resetSheetDrag(){
+  clearTimeout(sheetTimer);sheetTimer=0;sheetDrag=null
+  panel.classList.remove('dragging')
+  panel.style.transform=''
+}
+panel.addEventListener('touchstart',e=>{
+  if(sheetTimer)return
+  resetSheetDrag()
+  if(!panel.classList.contains('modelSheet')||e.touches.length!==1)return
+  const p=e.touches[0],r=panel.getBoundingClientRect()
+  if(p.clientY<r.top||p.clientY>r.bottom||p.clientX<r.left||p.clientX>r.right)return
+  if(panel.scrollTop>0||e.target.closest('.modelList')?.scrollTop>0)return
+  sheetDrag={id:p.identifier,x:p.clientX,y:p.clientY,dy:0,moved:false}
 },{passive:true})
-$('sheet').addEventListener('touchmove',e=>{
-  const g=sheetDrag
-  if(!g||e.touches.length!==1||e.touches[0].identifier!==g.id)return
-  const dy=e.touches[0].clientY-g.y
+panel.addEventListener('touchmove',e=>{
+  const g=sheetDrag,p=e.touches[0]
+  if(!g)return
+  if(e.touches.length!==1||p.identifier!==g.id){resetSheetDrag();return}
+  const dy=p.clientY-g.y,dx=Math.abs(p.clientX-g.x)
   if(!g.moved){
-    if(Math.abs(dy)<8)return
-    if(dy<=0){sheetDrag=null;return}
+    if(Math.max(dx,Math.abs(dy))<8)return
+    if(dy<=dx*1.2){sheetDrag=null;return}
     g.moved=true
-    $('sheet').classList.add('dragging')
+    panel.classList.add('dragging')
   }
   if(e.cancelable)e.preventDefault()
   g.dy=Math.max(0,dy)
-  $('sheet').style.transform='translate3d(0,'+g.dy+'px,0)'
+  if(!reduced())panel.style.transform='translate3d(0,'+g.dy+'px,0)'
 },{passive:false})
-$('sheet').addEventListener('touchend',e=>{
+panel.addEventListener('touchend',e=>{
   const g=sheetDrag;sheetDrag=null
-  if(!g||!g.moved)return
-  const commit=g.dy>=Math.min(110,innerHeight*.16)
-  $('sheet').classList.remove('dragging')
-  if(commit){$('sheet').style.transform='translate3d(0,100%,0)';setTimeout(()=>{$('sheet').style.transform='';dismissSheet()},160)}
-  else{$('sheet').style.transform='';}
-},{passive:true})
-$('sheet').addEventListener('touchcancel',()=>{sheetDrag=null;$('sheet').classList.remove('dragging');$('sheet').style.transform=''}, {passive:true})
+  if(!g?.moved)return
+  if(e.cancelable)e.preventDefault()
+  const p=e.changedTouches[0]
+  if(!p||p.identifier!==g.id||p.clientY-g.y<Math.min(90,panel.offsetHeight*.22)){
+    resetSheetDrag();return
+  }
+  panel.classList.remove('dragging')
+  if(reduced()){dismissSheet();return}
+  panel.style.transform='translate3d(0,'+(innerHeight-panel.offsetTop)+'px,0)'
+  sheetTimer=setTimeout(()=>{dismissSheet();resetSheetDrag()},180)
+},{passive:false})
+panel.addEventListener('touchcancel',resetSheetDrag,{passive:true})
+panel.addEventListener('close',()=>{if(!panel.open)resetSheetDrag()})
 $('dismiss').onclick=dismissSheet
 $('sheet').addEventListener('click',e=>{
   if(e.target!==$('sheet'))return
@@ -914,11 +978,14 @@ document.addEventListener('touchstart',e=>{
   if(e.touches.length!==1||!edgeAllowed())return
   const p=e.touches[0]
   const width=window.innerWidth,band=Math.min(44,width*.125)
-  const dir=p.clientX<=band?1:p.clientX>=width-band?-1:0
+  const rect=chatPage.getBoundingClientRect()
+  const dir=p.clientX<=band||Math.abs(p.clientX-rect.left)<=band?1:
+    p.clientX>=width-band||Math.abs(p.clientX-rect.right)<=band?-1:0
   if(!dir||p.clientX<0||p.clientX>width)return
   const selection=window.getSelection()
   if(selection&&selection.rangeCount&&!selection.isCollapsed)return
   if(e.target.closest('button,textarea,input,select,a,pre,code,dialog,[contenteditable],#bottom,#inbox,header'))return
+  if(p.clientY<rect.top||p.clientY>rect.bottom)return
   if(!chatPage.contains(e.target)&&e.target!==shell&&e.target!==document.body&&e.target!==document.documentElement)return
   edge={id:p.identifier,dir,x:p.clientX,y:p.clientY,start:performance.now(),route,width:chatPage.offsetWidth,
     dx:0,locked:false,frame:0,animations:[]}
