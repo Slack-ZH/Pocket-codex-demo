@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "pocket_codex": {
+      "type": "stdio",
+      "command": "python",
+      "args": [
+        "./server.py"
+      ],
+      "env": {
+        "PYTHONUTF8": "1"
+      }
+    }
+  }
+}

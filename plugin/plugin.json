@@ -1,0 +1,37 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "pocket-codex",
+  "version": "0.5.1",
+  "description": "Manage the Pocket Codex phone connection, pairing and notifications from the desktop.",
+  "author": {
+    "name": "Slack-ZH"
+  },
+  "license": "MIT",
+  "keywords": [
+    "codex",
+    "mobile",
+    "approvals",
+    "drafts"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Pocket Codex",
+        "shortDescription": "管理手机连接、配对、通知、启动和同步草稿",
+        "developerName": "Slack-ZH",
+        "category": "Productivity",
+        "capabilities": [
+          "Interactive",
+          "Read",
+          "Write"
+        ],
+        "brandColor": "#7258E5",
+        "logo": "./assets/pocket.svg",
+        "composerIcon": "./assets/pocket.svg",
+        "defaultPrompt": [
+          "打开 Pocket Codex 连接设置"
+        ]
+      }
+    }
+  }
+}
