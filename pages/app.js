@@ -1145,6 +1145,20 @@ async function remember(info){
   if(info.joinGist&&saved)$('saveTip').textContent='主屏幕已连接，原配对有效期内可直接打开。'
   $('saveTip').hidden=false
 }
+let blockedUntil=0,limitedAttempts=0
+function addressError(r){
+  const now=Date.now(),remaining=r.headers.get('x-ratelimit-remaining')
+  const reset=Number(r.headers.get('x-ratelimit-reset'))*1000
+  const retry=r.headers.get('retry-after')?.trim()
+  const after=retry?(/^\d+$/.test(retry)?now+Number(retry)*1000:Date.parse(retry)):0
+  const empty=remaining==='0'
+  const wait=Math.min(900000,60000*2**Math.min(limitedAttempts++,4))
+  const deadline=Math.max(empty&&Number.isFinite(reset)?reset:0,Number.isFinite(after)?after:0)
+  blockedUntil=nextRead=deadline>now?deadline:now+wait
+  const when=new Date(nextRead).toLocaleTimeString('zh-CN',{hour12:false})
+  const reason=empty?'GitHub 匿名查询额度已用完':r.status===429?'GitHub 暂时限制查询频率':'GitHub 拒绝了地址查询'
+  return reason+'（HTTP '+r.status+'）。将在 '+when+' 自动重试。'
+}
 async function discover(box){
   if(!isPages||!/^[a-f0-9]{20,64}$/.test(gist))throw Error('请扫描电脑上的配对二维码。')
   if(Date.now()<nextRead){
@@ -1157,12 +1171,11 @@ async function discover(box){
     const r=await fetch('https://api.github.com/gists/'+gist+'?pc='+Date.now(),{signal:abort.signal,credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store'})
     if(!r.ok){
       if(r.status===403||r.status===429){
-        const reset=Number(r.headers.get('x-ratelimit-reset'))*1000
-        nextRead=Math.max(nextRead,Math.min(Date.now()+3600000,reset||Date.now()+120000))
-        throw Error('GitHub 限流或拒绝访问，稍后会自动重试。')
+        throw Error(addressError(r))
       }
       throw Error('无法读取 Secret Gist，请检查电脑端的配置和网络。')
     }
+    blockedUntil=limitedAttempts=0
     const m=await r.json(),f=m.files?.['pocket-codex.json']
     if(m.public!==false||m.id!==gist||!f||f.truncated||typeof f.content!=='string'||f.content.length>4096)throw Error('Gist 文件无效，请检查电脑端。')
     let doc
@@ -1237,6 +1250,7 @@ async function connect(){
   if(!record&&!ticket&&!validKey(raw)){if(isPages){showJoin();return}status('未配对');gate('连接你的电脑','请用手机相机扫描电脑上的配对二维码。');return}
   if(!window.crypto?.subtle){status('无法连接');gate('请使用系统浏览器','请在 Safari 或 Chrome 中打开完整的扫码链接。');return}
   userClosed=false;status('连接中')
+  $('retry').disabled=false
   if(activeView==='gate')gate('正在连接电脑','请保持电脑端程序运行。')
   connecting=true
   let key,target
@@ -1247,6 +1261,10 @@ async function connect(){
     status('暂时离线')
     if(ticket){showJoin('请重新复制连接码。');return}
     gate('地址查询失败',e.message,true)
+    if(blockedUntil>Date.now()){
+      $('retry').disabled=true
+      setTimeout(()=>{if(Date.now()>=blockedUntil)$('retry').disabled=false},blockedUntil-Date.now()+10)
+    }
     retryTimer=setTimeout(connect,Math.max(5000,nextRead-Date.now()))
     return
   }finally{connecting=false}
@@ -1324,7 +1342,7 @@ async function connect(){
     }
   }
 }
-$('retry').onclick=()=>{if(nextRead<Date.now()+62000)nextRead=0;connect()}
+$('retry').onclick=()=>{if(Date.now()<blockedUntil)return;nextRead=0;connect()}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!userClosed){if(!paired)connect();else{refresh();pollInbox()}}})
 setInterval(()=>{tick++;if(record&&record.until*1000<=Date.now()){if(ws)ws.close();expired();return}if(!paired||document.hidden||busy)return
   if(current&&(['desktop','running','unknown','queued'].includes(snapshot?.state)||tick%2===0)||tick%6===0)refresh()
