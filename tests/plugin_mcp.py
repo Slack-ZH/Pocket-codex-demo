@@ -5,7 +5,7 @@ from unittest.mock import Mock,AsyncMock
 from playwright.sync_api import sync_playwright
 
 root=Path(__file__).resolve().parents[1]
-p=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else root/'dist/PocketCodex-0.5.2-Windows-x64/pocket-codex'
+p=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else root/'dist/PocketCodex-0.5.5-Windows-x64/pocket-codex'
 sys.path.insert(0,str(p))
 import server
 from relay import Events
@@ -94,14 +94,23 @@ def check_package():
     cfg=json.loads((p/'mcp.json').read_text())['mcpServers']['pocket_codex']
     assert cfg==json.loads((p/'.mcp.json').read_text())['mcpServers']['pocket_codex']
     req=[('initialize',{}),('tools/list',{}),('resources/list',{}),('resources/read',{'uri':server.UI_URI}),('resources/read',{'uri':'ui://invalid'})]
+    cached = [f'ui://pocket-codex/settings-v{v}.html' for v in (50,51,52,53,54)]
+    req.extend(('resources/read', {'uri':u}) for u in cached + ['ui://pocket-codex/../server.py', 'ui://pocket-codex/settings-v99.html', None])
     raw=''.join(json.dumps(dict(jsonrpc='2.0',id=i,method=m,params=a))+'\n' for i,(m,a) in enumerate(req))
     r=[json.loads(line) for line in subprocess.check_output([cfg['command'],*cfg['args']],input=raw,cwd=p,text=True,encoding='utf8',env=env,timeout=15).splitlines()]
-    assert r[0]['result']['serverInfo']['version']=='0.5.2'
+    assert r[0]['result']['serverInfo']['version']=='0.5.5'
     tools={t['name']:t for t in r[1]['result']['tools']}
     assert len(tools)==12 and tools['pocket_settings']['_meta']['ui']['visibility']==['app']
     assert tools['pocket_pair_qr']['_meta']['ui']['visibility']==['app']
     assert tools['pocket_open']['_meta']['ui']['resourceUri']==server.UI_URI
     assert r[2]['result']['resources'][0]['uri']==server.UI_URI and 'error' in r[4]
+    assert server.UI_URI == 'ui://pocket-codex/settings.html'
+    assert len(r) == len(req)
+    for i, cached_uri in enumerate(cached, start=5):
+        content = r[i]['result']['contents'][0]
+        assert content['uri'] == cached_uri and content['text'] == r[3]['result']['contents'][0]['text']
+    assert all('error' in item for item in r[5+len(cached):])
+    print('PASS stable sidebar resource, cached v50-v54 entries and invalid URI rejection')
     print('PASS installed stdio, 12 tools, three app-only, settings resource')
     return r[3]['result']['contents'][0]['text']
 

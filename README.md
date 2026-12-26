@@ -2,7 +2,9 @@
 
 在手机上查看和继续 Windows 电脑里的 Codex 对话。电脑负责执行任务，手机可以发消息、传文件、同步草稿，并处理插件收到的审批。
 
-**[下载 Windows x64 整合包](https://github.com/Slack-ZH/Pocket-codex-demo/releases/download/v0.5.2/PocketCodex-0.5.2-Windows-x64.zip)**　·　[校验文件](https://github.com/Slack-ZH/Pocket-codex-demo/releases/download/v0.5.2/SHA256SUMS.txt)　·　[详细部署与排查](docs/部署指南.md)
+**[下载 Windows x64 整合包](https://github.com/Slack-ZH/Pocket-codex-demo/releases/download/v0.5.5/PocketCodex-0.5.5-Windows-x64.zip)**　·　[校验文件](https://github.com/Slack-ZH/Pocket-codex-demo/releases/download/v0.5.5/SHA256SUMS.txt)　·　[详细部署与排查](docs/部署指南.md)
+
+**0.5.5 更新**　修复升级后侧栏空白或提示「未知的 UI 资源 URI」的问题。旧入口会打开新版设置页。固定入口的隧道意外断开后，插件会自动重试。已安装旧版请先看下方「升级与卸载」。
 
 ## 1. 部署前准备
 
@@ -41,7 +43,7 @@ codex plugin add pocket-codex@pocket-codex-local
 codex plugin list --marketplace pocket-codex-local
 ```
 
-第一条末尾的点代表当前目录。列表中应能看到 `pocket-codex`、`0.5.2` 和 `installed, enabled`。保留解压目录，保存工作后完全退出并重新打开 Codex。在左侧栏找到 **Pocket Codex**，入口隐藏时可到「更多 → 自定义边栏」勾选。
+第一条末尾的点代表当前目录。列表中应能看到 `pocket-codex`、`0.5.5` 和 `installed, enabled`。保留解压目录，保存工作后完全退出并重新打开 Codex。在左侧栏找到 **Pocket Codex**，入口隐藏时可到「更多 → 自定义边栏」勾选。
 
 <details>
 <summary>可选方式 · 双击安装</summary>
@@ -85,6 +87,7 @@ codex plugin list --marketplace pocket-codex-local
 | 现象 | 先检查 |
 | --- | --- |
 | 找不到市场清单 | 确认下载了 Releases 里的整合包，且终端与 `install.cmd` 在同一层 |
+| 更新后侧栏空白或提示「未知的 UI 资源 URI」 | 核对已启用 0.5.5，保存工作后完全退出并重开 Codex，再点左侧的 Pocket Codex。无需清除手机配对或重建 Gist |
 | 电脑没有插件入口 | 用 `codex plugin list --marketplace pocket-codex-local` 核对安装状态，再重启桌面端并检查侧栏 |
 | 远程通道一直未就绪 | 检查电脑网络、隧道程序是否被隔离、手机能否访问临时网址。Quick Tunnel 适合测试，可能临时中断 |
 | 固定页面 404 或反复要求扫码 | 核对 Pages 发布目录、网址大小写、Gist ID、令牌有效期和浏览器存储。先别清除网站数据 |
@@ -102,7 +105,7 @@ codex plugin remove pocket-codex@pocket-codex-local
 codex plugin marketplace remove pocket-codex-local
 ```
 
-升级时回到第 2 步，在新包目录安装。若要停用或交接电脑，请在卸载前先解除配对、清除本机配置，并在 GitHub 撤销不再使用的令牌。
+升级时保留原有配对和固定入口配置，回到第 2 步，在新包目录安装。重开 Codex 后，按需重新打开手机连接和登录自启动。若要停用或交接电脑，请在卸载前先解除配对、清除本机配置，并在 GitHub 撤销不再使用的令牌。
 
 </details>
 
@@ -112,5 +115,7 @@ codex plugin marketplace remove pocket-codex-local
 在 Windows x64 上安装 Python 3.14、pip 和 Codex CLI，进入源码根目录执行 `python build.py`。构建脚本从 PyPI 安装固定版本的依赖，从 Cloudflare 官方发布页下载并校验 cloudflared 2026.12.2。已有该版本的文件时可用 `python build.py --cloudflared C:\Tools\cloudflared.exe`。生成的 ZIP 和 SHA-256 校验文件在 `dist` 下。解压后按第 2 步安装。
 
 </details>
+
+更多故障说明见[中文排查指南](docs/POCKET-CODEX-TROUBLESHOOTING.zh-CN.md)。
 
 项目源码采用 [MIT 许可证](LICENSE)。整合包内的第三方组件保留各自的许可证。

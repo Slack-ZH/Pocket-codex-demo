@@ -13,6 +13,7 @@ HOST=re.compile(r'https://[a-z0-9-]{1,63}\.trycloudflare\.com')
 PAGE=re.compile(r'https://([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)\.github\.io(/(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}/)?)')
 ID=re.compile(r'[a-f0-9]{20,64}')
 class PublishError(Exception):pass
+class TransientPublishError(PublishError):pass
 
 @dataclass(frozen=True)
 class Settings:
@@ -72,7 +73,9 @@ async def publish(cfg,content,session_factory=ClientSession):
             async with session.request(method,url,headers=headers,allow_redirects=False,**args) as r:
                 if r.status!=200:
                     hint={401:'令牌无效或已过期',403:'权限不足或访问受限',404:'找不到 Gist，请核对 ID',429:'GitHub 限流，请稍后再试',422:'GitHub 拒绝写入，请核对 Gist 文件'}
-                    raise PublishError(hint.get(r.status,'GitHub 返回 HTTP '+str(r.status)))
+                    rate_limited=r.status==403 and (r.headers.get('X-RateLimit-Remaining')=='0' or bool(r.headers.get('Retry-After')))
+                    error=TransientPublishError if (rate_limited or r.status in (408,429) or r.status>=500) else PublishError
+                    raise error('GitHub 限流，请稍后再试' if rate_limited else hint.get(r.status,'GitHub 返回 HTTP '+str(r.status)))
                 if method=='GET' and {x.strip() for x in r.headers.get('X-OAuth-Scopes','').split(',') if x.strip()}!={'gist'}:
                     raise PublishError('需要仅有 gist 权限的经典 Token')
                 doc=await r.json()
@@ -103,10 +106,14 @@ async def advertise(host):
             if key!=host.key:continue
             msg=str(e) if isinstance(e,PublishError) else '无法访问 GitHub，请检查网络'
             host.ui.put(('failed',msg))
+            if isinstance(e,PublishError) and not isinstance(e,TransientPublishError):
+                host.publish_blocked=True
+                return
             try:await asyncio.wait_for(host.renew.wait(),120)
             except asyncio.TimeoutError:host.renew.set()
         else:
             if key==host.key and not host.stop.is_set():
                 host.published=key
+                host.published_url=host.url
                 host.display()
-
+                if host.on_published:host.on_published()

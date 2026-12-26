@@ -8,7 +8,12 @@ PROJECT = Path(__file__).resolve().parent / 'runtime'
 sys.path[:0] = [str(PROJECT), str(PROJECT/'vendor')]
 from pocket import Friendly
 
-UI_URI = "ui://pocket-codex/settings-v52.html"
+# Desktop sidebar entries can outlive the plugin build that registered them.
+# Keep one stable URI and serve the current HTML for previously shipped entries.
+UI_URI = "ui://pocket-codex/settings.html"
+UI_ALIASES = frozenset(
+    f"ui://pocket-codex/settings-v{version}.html" for version in (50, 51, 52, 53, 54)
+)
 UI_PATH = Path(__file__).with_name("ui") / "pocket-codex.html"
 UI_META = {
     "ui": {"resourceUri": UI_URI, "visibility": ["app","model"]},
@@ -80,10 +85,12 @@ async def call_host(host, name, args):
         return await bridge.handle(d)
     raise Friendly("不支持的 Pocket Codex 工具。")
 
-def resource_result():
+def resource_result(uri=UI_URI):
+    if not isinstance(uri, str) or (uri != UI_URI and uri not in UI_ALIASES):
+        raise Friendly("未知的 UI 资源 URI。")
     if not UI_PATH.exists():
         raise Friendly("Pocket Codex UI 资源不存在。")
-    return {"contents":[{"uri":UI_URI,"mimeType":"text/html;profile=mcp-app","text":UI_PATH.read_text(encoding="utf-8")}]}
+    return {"contents":[{"uri":uri,"mimeType":"text/html;profile=mcp-app","text":UI_PATH.read_text(encoding="utf-8")}]}
 
 from relay import Service, mark
 
@@ -101,7 +108,7 @@ async def main():
             try:
                 method = request.get("method")
                 if method == "initialize":
-                    output = {"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":False},"resources":{"subscribe":False,"listChanged":False}},"serverInfo":{"name":"pocket-codex","version":"0.5.2"}}
+                    output = {"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":False},"resources":{"subscribe":False,"listChanged":False}},"serverInfo":{"name":"pocket-codex","version":"0.5.5"}}
                 elif method == "ping": output = {}
                 elif method == "prompts/list": output = {"prompts":[]}
                 elif method == "tools/list": mark("tools/list"); output = {"tools":TOOLS}
@@ -109,8 +116,8 @@ async def main():
                 elif method == "resources/list": output = {"resources":[{"uri":UI_URI,"name":"Pocket Codex sidebar app","description":"Pocket Codex desktop connection settings.","mimeType":"text/html;profile=mcp-app"}]}
                 elif method == "resources/read":
                     params = request.get("params") or {}
-                    if params.get("uri") != UI_URI: raise Friendly("未知的 UI 资源 URI。")
-                    mark("resources/read"); output = resource_result()
+                    output = resource_result(params.get("uri"))
+                    mark("resources/read")
                 elif method == "tools/call":
                     params = request.get("params") or {}
                     output = mcp_result(await service.call(params.get("name",""), params.get("arguments") or {}))
@@ -119,7 +126,7 @@ async def main():
             except Exception as exc:
                 if request_id is not None:
                     msg=str(exc) if isinstance(exc,Friendly) else "操作失败，请刷新后核对连接。"
-                    mark("error-"+type(exc).__name__)
+                    mark("request-error")
                     failure={"result":{"isError":True,"content":[{"type":"text","text":msg}]}} if method=="tools/call" else {"error":{"code":-32601,"message":msg}}
                     print(json.dumps({"jsonrpc":"2.0","id":request_id,**failure},ensure_ascii=False),flush=True)
     finally:
@@ -130,6 +137,8 @@ async def background():
     try:
         await service.call("pocket_status",{})
         if service.guard:
+            # Keep the owner alive across failed attempts. Controller owns retries,
+            # including the first tunnel after login, without another status call.
             mark("background")
             await asyncio.Event().wait()
     finally:

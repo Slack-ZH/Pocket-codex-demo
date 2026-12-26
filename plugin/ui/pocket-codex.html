@@ -83,11 +83,12 @@ function render(s){
  if((s.paired&&!s.temporary)||!s.relay_ready||current?.revision!==s.revision)hideQR();
  const previous=current;current=s;
  const online=s.mobile_clients>0,ready=s.relay_ready;
- const labels={paused:'已关闭',ready:online?'手机在线':'等待手机',starting:'连接中',error:'连接异常',unconfigured:'未配置'};
+ const labels={paused:'已关闭',ready:online?'手机在线':'等待手机',starting:'连接中',retrying:'等待重试',error:'连接异常',unconfigured:'未配置'};
  $('state').textContent=labels[s.phase]||'检测中';$('state').dataset.ok=String(ready);
  $('hint').textContent=s.phase==='unconfigured'?'请先完成电脑端配置。':!s.enabled?'手机无法访问这台电脑。重新开启后，已有配对仍然有效。':online?'关闭后立即断开手机，保留配对和电脑端任务。':s.paired?'已配对的手机可以随时连接。关闭后保留配对。':'通道就绪后，在下方显示配对码，用手机扫码连接。';
- $('error').textContent=s.problem||'';
- dot('relay',({paused:'已断开',unconfigured:'未配置',starting:'正在建立',ready:'已就绪',error:'未就绪'})[s.phase]||'未知',ready);
+ $('error').textContent=s.retrying?'':s.problem||'';
+ if(s.retrying)countdown();
+ dot('relay',({paused:'已断开',unconfigured:'未配置',starting:'正在建立',retrying:'等待重试',ready:'已就绪',error:'未就绪'})[s.phase]||'未知',ready);
  const backend=s.backend_mode||(s.shared_app_server?'shared':s.connected?'private':'offline');
  dot('backend',({offline:'未连接',private:'独立连接',shared:'共享接口',watching:'正在同步桌面任务'})[backend]||'检测中',backend==='shared'||backend==='watching');
  const checkText={
@@ -151,7 +152,19 @@ async function update(action='',extra={}){
  }catch(e){$('error').textContent=e.message;$('updated').textContent='未确认最新状态，请刷新';}
  finally{pending(false);schedule()}
 }
-function schedule(){clearTimeout(timer);if(!finished&&!document.hidden)timer=setTimeout(()=>update(),current?.editing?1200:current?.phase==='starting'||current?.shared_check==='checking'?2000:12000)}
+function countdown(){
+ const seconds=Math.max(0,Math.ceil(current.retry_at-Date.now()/1000));
+ $('hint').textContent=seconds?'连接中断，将在 '+seconds+' 秒后自动重试':'正在自动重试…';
+ return seconds
+}
+function schedule(ticks=0){
+ clearTimeout(timer);
+ if(finished||document.hidden)return;
+ if(current?.retrying&&!current.editing&&countdown()>0){
+   // Keep the countdown local and periodically pick up changes from other windows.
+   timer=setTimeout(()=>{if(ticks<3&&countdown()>0)schedule(ticks+1);else update()},Math.min(1000,Math.max(50,current.retry_at*1000-Date.now())));
+ }else timer=setTimeout(()=>update(),current?.editing||current?.retrying?1200:current?.enabled||current?.shared_check==='checking'?2000:12000)
+}
 $('refresh').onclick=()=>mode?update():connect();
 $('access').onclick=()=>update(current.enabled?'disconnect':'connect');
 $('retry').onclick=()=>update('restart');
@@ -238,7 +251,7 @@ async function connect(){
  if(connecting)return;connecting=true;
  try{
  if(parent!==window){
- try{const r=await rpc('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'pocket-codex',version:'0.5.2'},appCapabilities:{}},4500);
+ try{const r=await rpc('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'pocket-codex',version:'0.5.5'},appCapabilities:{}},4500);
  theme(r.hostContext);mode='mcp';post({method:'ui/notifications/initialized',params:{}})}
  catch(e){if(!window.openai?.callTool)throw e}
  }

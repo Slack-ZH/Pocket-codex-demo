@@ -8,9 +8,20 @@ from settings_controller import Controller
 
 FOLDER = Store().folder
 ADDRESS = FOLDER / "plugin-pipe.bin"
+EVENT_NAMES = frozenset({
+    "stdio", "background", "tools/list", "resources/read", "request-error",
+    "pocket_open", "pocket_settings", "pocket_list_threads", "pocket_read_thread",
+    "error", "failed", "ended", "remembered", "connection",
+    "tunnel-reason-network", "tunnel-reason-dns", "tunnel-reason-tls",
+    "tunnel-reason-timeout", "tunnel-reason-unhealthy", "tunnel-reason-unknown",
+})
 
-def mark(event):
+def mark(event, code=None):
     # Fixed event names only. Never log arguments, URLs, drafts or pairing data.
+    if event == "tunnel-exit" and type(code) is int and -(2**31) <= code < 2**32:
+        event = f"tunnel-exit-{code}"
+    elif type(event) is not str or event not in EVENT_NAMES:
+        return
     try:
         FOLDER.mkdir(exist_ok=True, parents=True)
         path = FOLDER / "plugin-events.log"
@@ -22,8 +33,14 @@ def mark(event):
         pass
 
 class Events:
-    error = failure = None
+    error = failure = state = None
     def put(self, item):
+        if item[0] == "state" and type(item[1]) is str:
+            self.state = item[1]
+        if item[0] == "tunnel-exit":
+            mark("tunnel-exit", item[1])
+        if item[0] == "tunnel-reason" and type(item[1]) is str:
+            mark("tunnel-reason-" + item[1])
         if item[0] == "failed":
             self.failure = item[1]
         if item[0] in ("remembered","qr"):

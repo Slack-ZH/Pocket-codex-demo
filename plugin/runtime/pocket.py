@@ -1,10 +1,10 @@
 """Pocket Codex. The only public route with data requires a paired WebSocket."""
-import sys, os, asyncio, base64, json, time, secrets, contextlib, re, threading, queue, hashlib
+import sys, os, asyncio, base64, json, time, secrets, contextlib, re, threading, queue, hashlib, socket
 from pathlib import Path
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT/'vendor'))
 import qrcode
-from aiohttp import web, WSMsgType
+from aiohttp import web, WSMsgType, ClientSession, ClientTimeout
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.exceptions import InvalidTag
 from bridge import Bridge, Friendly
@@ -13,6 +13,14 @@ from pairing import Pairing
 from locator import advertise, Store, settings
 
 HASH='6957105acaf646bd45a85f651057bde93738a7124dc41d6324f8abfe530a7264'
+HEALTH_INTERVAL = 15.0
+HEALTH_TIMEOUT = 4.0
+HEALTH_FAIL_THRESHOLD = 3
+
+def pick_loopback_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(('127.0.0.1', 0))
+        return sock.getsockname()[1]
 def b64(data):return base64.urlsafe_b64encode(data).decode().rstrip('=')
 def packet(key,challenge,direction,n,body):
     nonce=secrets.token_bytes(12)
@@ -21,6 +29,22 @@ def packet(key,challenge,direction,n,body):
 def unpack(key,challenge,direction,n,data):
     if not 28<=len(data)<=90000:raise ValueError
     return json.loads(AESGCM(key).decrypt(data[:12],data[12:],f'{challenge}|{direction}|{n}'.encode()))
+
+def tunnel_reason(line):
+    text = line.lower()
+    for category, markers in (
+        ('dns', (b'no such host', b'lookup ', b'dns', b'resolver', b'server misbehaving')),
+        ('tls', (b'tls', b'x509', b'certificate', b'handshake failure', b'bad certificate', b'remote error: tls')),
+        ('timeout', (b'timeout', b'timed out', b'deadline exceeded', b'context deadline', b'i/o timeout', b'context canceled')),
+        ('network', (b'connect:', b'dial tcp', b'network', b'proxyconnect',
+                     b'connection refused', b'connection reset', b'unreachable',
+                     b'failed to dial', b'connection closed', b'eof', b'broken pipe',
+                     b'failed to request quick tunnel', b'serve tunnel error',
+                     b'unregistered tunnel connection')),
+    ):
+        if any(marker in text for marker in markers):
+            return category
+    return 'unknown'
 
 class Host:
     def __init__(self,events,cfg,store=None):
@@ -39,6 +63,10 @@ class Host:
         self.renew=asyncio.Event();self.publisher=None
         self.url='';self.ready=False;self.clients=set();self.count=0;self.stop=threading.Event()
         self.restart=threading.Event();self.tunnel=None;self.runner=None
+        self.retryable=False;self.publish_blocked=False;self.on_published=None
+        self.tunnel_reason='unknown'
+        self.metrics_port=0;self.healthy=True;self.health_failures=0;self.tunnel_stale=False
+        self.published_url=''
     def issue_handoff(self):
         if not self.cfg or not self.pair.valid() or self.key!=self.pair.key or not self.ready:
             raise Friendly('请先在 Safari 连上已配对的固定网址。')
@@ -163,13 +191,62 @@ class Host:
         return ws
     async def read_tunnel(self):
         while line:=await self.tunnel.stderr.readline():
+            reason=tunnel_reason(line)
+            if reason!='unknown':self.tunnel_reason=reason
+            mm=re.search(rb'Starting metrics server on 127\.0\.0\.1:(\d+)',line)
+            if mm:self.metrics_port=int(mm[1])
             m=re.search(rb'https://[a-z0-9-]+\.trycloudflare\.com\b',line)
             if m and not self.url:self.url=m[0].decode()
             if b'Registered tunnel connection' in line and self.url:
+                self.tunnel_reason='unknown'
+                was_ready=self.ready
                 self.ready=True
-                self.announce()
-            elif b'Retrying connection' in line:self.ui.put(('state','正在重连外网…'))
+                self.healthy=True
+                self.health_failures=0
+                if not was_ready or self.published!=self.key or self.published_url!=self.url:
+                    self.announce()
+            elif b'Retrying connection' in line or b'Unregistered tunnel connection' in line:
+                self.ui.put(('state','正在重连外网…'))
+    async def probe_tunnel_ready(self):
+        if not self.metrics_port:
+            return True
+        url=f'http://127.0.0.1:{self.metrics_port}/ready'
+        try:
+            async with ClientSession(timeout=ClientTimeout(total=HEALTH_TIMEOUT),trust_env=False) as session:
+                async with session.get(url,allow_redirects=False) as r:
+                    if r.status!=200:
+                        return False
+                    try:
+                        data=await r.json(content_type=None)
+                    except Exception:
+                        return True
+                    if isinstance(data,dict) and 'readyConnections' in data:
+                        return int(data.get('readyConnections') or 0)>=1
+                    return True
+        except Exception:
+            return False
+    async def health_loop(self):
+        while not self.stop.is_set():
+            await asyncio.sleep(HEALTH_INTERVAL)
+            if self.stop.is_set() or not self.ready or not self.metrics_port:
+                continue
+            ok=await self.probe_tunnel_ready()
+            if self.stop.is_set() or not self.ready:
+                continue
+            if ok:
+                self.health_failures=0
+                self.healthy=True
+            else:
+                self.health_failures+=1
+                if self.health_failures==1:
+                    self.ui.put(('state','外网通道检测异常，正在核对…'))
+                if self.health_failures>=HEALTH_FAIL_THRESHOLD:
+                    self.healthy=False
+                    self.ready=False
+                    self.tunnel_stale=True
+                    return
     async def run(self, *, keep_bridge=False):
+        watcher=health_task=None
         try:
             self.loop=asyncio.get_running_loop()
             binary=ROOT/'cloudflared.exe'
@@ -188,31 +265,51 @@ class Host:
             await self.runner.setup();site=web.TCPSite(self.runner,'127.0.0.1',0);await site.start()
             port=self.runner.addresses[0][1]
             self.ui.put(('state','正在建立临时外网连接…'))
-            self.tunnel=await asyncio.create_subprocess_exec(str(binary),'tunnel','--no-autoupdate','--protocol','http2',
-                '--url',f'http://127.0.0.1:{port}',stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE,
-                creationflags=0x08000000 if os.name=='nt' else 0)
+            if not self.metrics_port:
+                self.metrics_port=pick_loopback_port()
+            try:
+                self.tunnel=await asyncio.create_subprocess_exec(str(binary),'tunnel','--no-autoupdate','--protocol','http2',
+                    '--metrics',f'127.0.0.1:{self.metrics_port}',
+                    '--url',f'http://127.0.0.1:{port}',stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE,
+                    creationflags=0x08000000 if os.name=='nt' else 0)
+            except (ConnectionError, TimeoutError):
+                self.retryable=True
+                self.ui.put(('tunnel-reason','network'))
+                raise Friendly('隧道启动失败，请检查网络。') from None
             watcher=asyncio.create_task(self.read_tunnel())
+            if keep_bridge and self.cfg:
+                health_task=asyncio.create_task(self.health_loop())
             if self.cfg:self.publisher=asyncio.create_task(advertise(self))
             start=time.monotonic();warned=False
             while not self.stop.is_set():
-                if self.tunnel.returncode is not None:raise Friendly('临时隧道已退出，请检查网络后重试。')
+                if self.tunnel.returncode is not None:
+                    await asyncio.wait({watcher},timeout=1)
+                    if self.stop.is_set():return
+                    self.retryable=True
+                    self.ui.put(('tunnel-exit',self.tunnel.returncode))
+                    self.ui.put(('tunnel-reason',self.tunnel_reason))
+                    raise Friendly('隧道已退出，请检查网络。')
                 if not self.bridge.alive:raise Friendly('Codex 已退出，请重新启动。')
+                if self.tunnel_stale:
+                    self.retryable=True
+                    self.ui.put(('tunnel-reason','unhealthy' if self.tunnel_reason=='unknown' else self.tunnel_reason))
+                    raise Friendly('隧道已失活，正在自动重建。')
+                if keep_bridge and self.cfg and not self.ready and time.monotonic()-start>=60:
+                    self.retryable=True
+                    self.ui.put(('tunnel-reason','timeout'))
+                    raise Friendly('建立隧道超时，请检查网络。')
                 if not warned and time.monotonic()-start>40 and not self.ready:
                     self.ui.put(('state','外网连接较慢，请检查网络或重试。'));warned=True
                 if self.restart.is_set() or (self.cfg and self.pair.until and not self.pair.valid()):
                     self.restart.clear()
                     await self.revoke()
                 await asyncio.sleep(.2)
-            watcher.cancel()
         except Friendly as e:self.ui.put(('error',str(e)))
         except Exception as e:self.ui.put(('error','启动失败（'+type(e).__name__+'），请检查 Codex 和网络。'))
         finally:
-            if self.watcher:
-                self.watcher.cancel()
-                await asyncio.gather(self.watcher,return_exceptions=True)
-            if self.publisher:
-                self.publisher.cancel()
-                with contextlib.suppress(asyncio.CancelledError):await self.publisher
+            tasks=[task for task in (watcher,health_task,self.watcher,self.publisher) if task]
+            for task in tasks:task.cancel()
+            await asyncio.gather(*tasks,return_exceptions=True)
             if self.tunnel and self.tunnel.returncode is None:
                 with contextlib.suppress(ProcessLookupError):self.tunnel.terminate()
                 await self.tunnel.wait()

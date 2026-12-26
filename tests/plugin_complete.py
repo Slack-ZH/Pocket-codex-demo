@@ -107,6 +107,14 @@ def isolation():
     assert not (p/'PocketCodex.exe').exists()
     assert hashlib.sha256((p/'runtime/cloudflared.exe').read_bytes()).hexdigest()==__import__('pocket').HASH
     code="import server,connection_form,sys; from pathlib import Path; assert all(Path(sys.modules[m].__file__).resolve().is_relative_to(Path('runtime').resolve()) for m in ['bridge','locator','aiohttp','pywebpush','qrcode','cryptography'])"
+    if sys.version_info[:2] != (3,14):
+        # The published native backend targets CPython 3.14. Only preload the
+        # matching ABI for this interpreter, keeping site-packages off sys.path.
+        assert (p/'runtime/vendor/_cffi_backend.cp314-win_amd64.pyd').is_file()
+        import _cffi_backend
+        directory=str(Path(_cffi_backend.__file__).parent)
+        code=f"import sys; sys.path.insert(0,{directory!r}); import _cffi_backend; sys.path.pop(0); "+code
+        print('Using interpreter-compatible CFFI for the non-3.14 import check')
     subprocess.run([sys.executable,'-S','-c',code],cwd=p,check=True)
     print('PASS isolated imports, packaged tunnel hash, no old EXE')
 if __name__=='__main__':

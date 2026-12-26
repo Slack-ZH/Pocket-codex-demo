@@ -15,6 +15,7 @@ from pairing import Pairing
 from push_alerts import Push
 
 DEFAULTS = {"enabled": True, "notify_tasks": True, "notify_approvals": True}
+RETRY_DELAYS = (5, 10, 30, 60)
 
 class DesktopHost(Host):
     def __init__(self,*args,**kwargs):
@@ -115,6 +116,9 @@ class Controller:
         self.editor_note = ""
         self.cfg = None
         self.lock = asyncio.Lock()
+        self.retry_task = self.retry_at = None
+        self.retry_count = 0
+        self.closed = False
 
     def persist(self, **values):
         updated = {**self.options, **values}
@@ -134,26 +138,68 @@ class Controller:
     def load_cfg(self):
         try:
             self.cfg = self.store.load()
-        except (ValueError, KeyError, OSError, TypeError):
+        except (ValueError, KeyError, OSError, TypeError, AttributeError):
             self.cfg = None
-        if not self.cfg and self.store.file.exists():
+            self.problem = "无法读取固定入口，请重新配置或清除本机配置。"
+        if self.cfg and self.options["enabled"]:
+            self.problem = ""
+        elif not self.cfg and self.store.file.exists():
             self.problem = "无法读取固定入口，请重新配置或清除本机配置。"
         return self.cfg
 
+    def cancel_retry(self):
+        if self.retry_task:
+            self.retry_task.cancel()
+        self.retry_task = self.retry_at = None
+        self.retry_count = 0
+
+    def can_retry(self, host):
+        return (not self.closed and self.options["enabled"] and not self.temporary
+                and self.host is host and self.cfg is not None and not host.stop.is_set())
+
+    async def retry_after(self, host, delay):
+        await asyncio.sleep(delay)
+        async with self.lock:
+            if self.retry_task is not asyncio.current_task():
+                return
+            self.retry_task = self.retry_at = None
+            if self.can_retry(host):
+                self.start()
+            else:
+                self.retry_count = 0
+
+    async def run_host(self, host):
+        await host.run(keep_bridge=True)
+        if not self.can_retry(host):
+            return
+        if not host.retryable or host.publish_blocked:
+            self.retry_count = 0
+            return
+        delay = RETRY_DELAYS[min(self.retry_count, len(RETRY_DELAYS)-1)]
+        self.retry_count += 1
+        self.retry_at = time.time() + delay
+        self.retry_task = asyncio.create_task(self.retry_after(host, delay))
+
     def start(self):
-        if not self.temporary and (not self.options["enabled"] or not self.load_cfg()):
+        if self.closed or (not self.temporary and (not self.options["enabled"] or not self.load_cfg())):
+            self.cancel_retry()
             return
         old = self.host
         host = self.factory(self.events(), None if self.temporary else self.cfg, self.store)
         host.options = self.options
+        def published():
+            if self.can_retry(host) and host.ready and host.published == host.key:
+                self.cancel_retry()
+        host.on_published = published
         if old and old.bridge.alive:
             host.bridge = old.bridge
             host.bridge.on_finish = host.notify
             host.bridge.on_approval = lambda: host.notify("approval")
         self.host = host
-        self.task = asyncio.create_task(host.run(keep_bridge=True))
+        self.task = asyncio.create_task(self.run_host(host))
 
     async def pause(self):
+        self.cancel_retry()
         h = self.host
         if not h:
             return
@@ -169,6 +215,8 @@ class Controller:
         h.slots.clear()
 
     async def close(self):
+        self.closed = True
+        self.cancel_retry()
         if self.editor:
             if self.editor.returncode is None:
                 try: self.editor.terminate()
@@ -187,10 +235,11 @@ class Controller:
         pair = h.pair if h and h.cfg is not None else Pairing(self.store.device)
         paired = bool(self.cfg and pair.valid() and pair.origin == self.cfg.binding)
         enabled = self.temporary or self.options["enabled"]
-        ready = bool(live and h.ready and (self.temporary or h.published == h.key) and not h.ui.failure)
+        ready = bool(live and h.ready and getattr(h, 'healthy', True) and (self.temporary or h.published == h.key) and not h.ui.failure)
+        retrying = self.retry_task is not None
         error = ("" if self.temporary else self.problem) or ((h.ui.error or h.ui.failure or "") if h and enabled else "")
         phase = ("unconfigured" if not self.cfg and not self.temporary else "paused" if not enabled else
-                 "error" if error or not live else "ready" if ready else "starting")
+                 "retrying" if retrying else "error" if error or not live else "ready" if ready else "starting")
         slots = [key for key,ws in h.slots.items() if ws in h.clients and not ws.closed] if live else []
         active=bool(live and h.bridge.alive)
         watched=bool(active and h.bridge.shared and h.bridge.shared_watch)
@@ -201,7 +250,8 @@ class Controller:
                     **{**self.options,"enabled":enabled},temporary=self.temporary,
                     configured=bool(self.cfg),has_config=self.store.file.exists() or self.store.device.exists(),
                     startup=startup.status(),editing=bool(self.editor),editor_note=self.editor_note,
-                    plugin_version="0.5.2",revision=self.revision,phase=phase,problem=error,
+                    plugin_version="0.5.5",revision=self.revision,phase=phase,problem=error,
+                    retrying=retrying,retry_count=self.retry_count,retry_at=self.retry_at,
                     connected=bool(h and h.bridge.alive),shared_app_server=bool(active and h.bridge.shared),
                     relay_ready=ready, mobile_clients=len(slots),surfaces=slots,
                     paired=paired, expires_at=pair.until if paired else None,
@@ -329,6 +379,7 @@ class Controller:
             self.revision = secrets.token_hex(12)
             self.start()
         elif action in ("connect","restart"):
+            self.cancel_retry()
             if not self.load_cfg():
                 raise Friendly(self.problem or "请先配置固定入口。")
             self.temporary = False
@@ -348,7 +399,7 @@ class Controller:
 
     async def handle(self, name, args):
         async with self.lock:
-            if not self.cfg:
+            if not self.cfg and (not self.problem or not self.options["enabled"]):
                 self.load_cfg()
             if name == "pocket_settings":
                 return await self.change(args)
