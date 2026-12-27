@@ -1,6 +1,7 @@
 """Desktop settings. Only the owner of the per-user relay changes its state."""
 import asyncio
 import json
+import hashlib
 import os
 import secrets
 from pathlib import Path
@@ -24,6 +25,48 @@ class DesktopHost(Host):
         self.last_check=None
         self.check_result='pending'
         self.desktop_loaded=False
+        self.reply_jobs=set()
+        self.monitor_tick=None
+        self.client_report={}
+
+    def notice_state(self,request):
+        # Called only by the authenticated phone inbox. Never forward raw client data.
+        if not self.cfg or not self.pair.valid() or self.pair.key!=self.key:return {}
+        if request.get('pushVersion')==51 and request.get('surface')=='home':
+            self.client_report={'version':51,'at':int(time.time()),
+                'permission':request.get('permission') if request.get('permission') in ('granted','denied','default') else 'unknown',
+                'registered':request.get('registered') is True,'worker':request.get('worker') is True}
+        notice=self.push.last_notice
+        if not self.options.get('notify_tasks') or not self.push.sub or not notice:return {}
+        if request.get('shown')==notice['key'] and not notice.get('shown'):
+            notice['shown']=True
+            from relay import mark
+            mark('push-shown')
+        if time.time()-notice['at']>90:return {}
+        return {'notice':notice}
+
+    def enqueue_reply(self,tid,turn_id,status,turn):
+        if not (self.cfg and self.options.get('notify_tasks') and self.push.sub
+                and self.pair.valid() and self.pair.key==self.key and not self.stop.is_set()):return
+        binding=self.push.sub
+        async def publish():
+            from relay import mark
+            mark('push-seen')
+            for pause in (0,1,3,6,12):
+                if pause:await asyncio.sleep(pause)
+                if self.stop.is_set() or binding is not self.push.sub:return
+                try:detail=await self.bridge.reply_detail(tid,turn_id,turn)
+                except Exception:continue
+                if detail:
+                    if detail['status']=='completed' and not detail.get('body') and pause<12:continue
+                    if (not self.stop.is_set() and self.options.get('notify_tasks') and self.pair.valid()
+                            and self.pair.key==self.key and binding is self.push.sub):
+                        self.push.notify(detail['status'],self.cfg.pages,detail)
+                    return
+            mark('push-detail-missing')
+        task=asyncio.create_task(publish())
+        self.reply_jobs.add(task)
+        task.add_done_callback(self.reply_jobs.discard)
 
     async def monitor(self):
         # Recheck even when "reconnect" reuses an existing private bridge.
@@ -31,12 +74,26 @@ class DesktopHost(Host):
             while not self.stop.is_set():
                 await self.probe_shared()
                 await asyncio.sleep(30 if not self.bridge.shared else 60)
+        async def publications():
+            while not self.stop.is_set():
+                self.bridge.on_reply=self.enqueue_reply
+                self.bridge.notice_state=self.notice_state
+                try:
+                    if self.cfg and self.pair.valid():
+                        await self.bridge.watch_replies()
+                        self.monitor_tick=int(time.time())
+                except Exception:
+                    from relay import mark
+                    mark('push-monitor-error')
+                await asyncio.sleep(2)
         task=asyncio.create_task(checks())
+        watcher=asyncio.create_task(publications())
         try:
             await super().monitor()
         finally:
-            task.cancel()
-            await asyncio.gather(task,return_exceptions=True)
+            jobs=[task,watcher,*self.reply_jobs]
+            for job in jobs:job.cancel()
+            await asyncio.gather(*jobs,return_exceptions=True)
 
     async def probe_shared(self):
         if self.probe_lock.locked():return
@@ -75,9 +132,11 @@ class DesktopHost(Host):
                     or not candidate.alive):return 'busy'
                 # No in-flight operations or writer leases at this point. Preserve
                 # the live phone transport, drafts and attachment handles.
-                for attr in ('known','visible','parents','files','drafts','notices','models'):
+                for attr in ('known','visible','parents','files','drafts','notices','models',
+                             'delivered','phone_unread','publications'):
                     setattr(candidate,attr,getattr(old,attr))
                 candidate.on_finish=self.notify
+                candidate.on_reply=self.enqueue_reply
                 candidate.on_approval=lambda:self.notify('approval')
                 old.successor=candidate
                 self.bridge=candidate
@@ -180,6 +239,25 @@ class Controller:
         self.retry_at = time.time() + delay
         self.retry_task = asyncio.create_task(self.retry_after(host, delay))
 
+    def restore_handoff(self,host):
+        # During an in-place update the old relay can leave a one-use,
+        # Windows-user protected snapshot. Never submit or remove a queued input.
+        path=self.store.folder/'relay-handoff-v1.bin'
+        if not path.is_file() or not host.pair.valid():return
+        try:
+            data=json.loads(protect(path.read_bytes(),decrypt=True))
+            if not secrets.compare_digest(data['binding'],hashlib.sha256(host.pair.key).hexdigest()):return
+            if not 0<=time.time()-data['created']<600:return
+            for tid,item in data['drafts'].items():
+                if isinstance(item.get('text'),str) and len(item['text'])<=12000:
+                    host.bridge.drafts[tid]=dict(text=item['text'],rev=item['rev'])
+            for tid,item in data['queued'].items():
+                age=max(0,(time.time()-item['created']))
+                host.bridge.queued[tid]=(item['id'],item['client'],item['preview'],time.monotonic()-age)
+                host.bridge.tracking[tid]=(item['client'],time.monotonic()-age)
+            path.unlink()
+        except (OSError,TypeError,ValueError,KeyError,AttributeError):return
+
     def start(self):
         if self.closed or (not self.temporary and (not self.options["enabled"] or not self.load_cfg())):
             self.cancel_retry()
@@ -195,6 +273,8 @@ class Controller:
             host.bridge = old.bridge
             host.bridge.on_finish = host.notify
             host.bridge.on_approval = lambda: host.notify("approval")
+        elif not self.temporary and isinstance(host,DesktopHost):
+            self.restore_handoff(host)
         self.host = host
         self.task = asyncio.create_task(self.run_host(host))
 
@@ -250,11 +330,16 @@ class Controller:
                     **{**self.options,"enabled":enabled},temporary=self.temporary,
                     configured=bool(self.cfg),has_config=self.store.file.exists() or self.store.device.exists(),
                     startup=startup.status(),editing=bool(self.editor),editor_note=self.editor_note,
-                    plugin_version="0.5.5",revision=self.revision,phase=phase,problem=error,
+                    plugin_version="0.5.6",revision=self.revision,phase=phase,problem=error,
                     retrying=retrying,retry_count=self.retry_count,retry_at=self.retry_at,
                     connected=bool(h and h.bridge.alive),shared_app_server=bool(active and h.bridge.shared),
                     relay_ready=ready, mobile_clients=len(slots),surfaces=slots,
                     paired=paired, expires_at=pair.until if paired else None,
+                    push_error=bool(live and getattr(h.push,'last_error',False)),
+                    notify_monitor=getattr(h,'monitor_tick',None) if live else None,
+                    push_result=getattr(h.push,'last_result',{}) if live else {},
+                    push_client=getattr(h,'client_report',{}) if live else {},
+                    push_display_requested=bool(live and (getattr(h.push,'last_notice',None) or {}).get('shown')),
                     mobile_url=self.cfg.pages if self.cfg else None,
                     subscribed=bool(h.push.sub) if live and paired and not self.temporary else None)
 

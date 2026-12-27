@@ -12,6 +12,7 @@ EVENT_NAMES = frozenset({
     "stdio", "background", "tools/list", "resources/read", "request-error",
     "pocket_open", "pocket_settings", "pocket_list_threads", "pocket_read_thread",
     "error", "failed", "ended", "remembered", "connection",
+    "push-seen", "push-detail-missing", "push-monitor-error", "push-shown",
     "tunnel-reason-network", "tunnel-reason-dns", "tunnel-reason-tls",
     "tunnel-reason-timeout", "tunnel-reason-unhealthy", "tunnel-reason-unknown",
 })
@@ -20,6 +21,8 @@ def mark(event, code=None):
     # Fixed event names only. Never log arguments, URLs, drafts or pairing data.
     if event == "tunnel-exit" and type(code) is int and -(2**31) <= code < 2**32:
         event = f"tunnel-exit-{code}"
+    elif event in ('push-accepted','push-failed'):
+        if type(code) is int and 100<=code<=599:event=f'{event}-{code}'
     elif type(event) is not str or event not in EVENT_NAMES:
         return
     try:

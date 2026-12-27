@@ -108,9 +108,9 @@ class Host:
         if self.ready:self.announce()
     async def page(self,req):
         if self.cfg:raise web.HTTPNotFound()
-        if req.path not in ['/','/app.js','/style.css','/manifest.webmanifest']:raise web.HTTPNotFound()
-        f={'/manifest.webmanifest':'manifest.webmanifest','/':'index.html','/style.css':'style.css','/app.js':'app.js'}[req.path]
-        return web.Response(body=(ROOT/'pages'/f).read_bytes(),content_type={'/manifest.webmanifest':'application/manifest+json','/':'text/html','/style.css':'text/css','/app.js':'text/javascript'}[req.path],
+        if req.path not in ['/','/app.js','/palette.js','/style.css','/manifest.webmanifest']:raise web.HTTPNotFound()
+        f={'/manifest.webmanifest':'manifest.webmanifest','/':'index.html','/style.css':'style.css','/app.js':'app.js','/palette.js':'palette.js'}[req.path]
+        return web.Response(body=(ROOT/'pages'/f).read_bytes(),content_type={'/manifest.webmanifest':'application/manifest+json','/':'text/html','/style.css':'text/css','/app.js':'text/javascript','/palette.js':'text/javascript'}[req.path],
             charset='utf-8',headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer',
             'X-Frame-Options':'DENY','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow',
             'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' wss://*.trycloudflare.com; img-src 'self' data: blob:; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"})
@@ -163,13 +163,13 @@ class Host:
                         asyncio.create_task(previous.close(code=4002,message=b'new connection'))
                     self.clients.add(ws);self.ui.put(('state','手机已连接'))
                     if self.cfg:self.push.load(hashlib.sha256(self.key).hexdigest())
-                    result={'ok':True,'features':32,'draftAuto':True,'approvalInbox':True,'handoff':bool(self.cfg),'joinGist':self.cfg.gid if via_code else None,'push':bool(self.cfg),'subscribed':bool(self.push.sub),'pushError':self.push.last_error,'until':self.pair.until if self.cfg else 0,'issued':issued,'discovery':bool(self.cfg)}
+                    result={'ok':True,'features':32,'draftAuto':True,'approvalInbox':True,'handoff':bool(self.cfg),'joinGist':self.cfg.gid if via_code else None,'push':bool(self.cfg),'subscribed':bool(self.push.sub),'preview':bool(self.push.preview),'pushError':self.push.last_error,'until':self.pair.until if self.cfg else 0,'issued':issued,'discovery':bool(self.cfg)}
                 else:
                     if ws not in self.clients:break
                     try:
                         if data.get('op')=='handoff':
                             result=self.issue_handoff()
-                        elif data.get('op') in ('pushKey','pushOn','pushOff'):
+                        elif data.get('op') in ('pushKey','pushOn','pushOff','pushPreview'):
                             if not self.cfg or not self.pair.valid():raise Friendly('任务通知需要持久配对。')
                             self.push.load(hashlib.sha256(self.key).hexdigest())
                             try:result=self.push.request(data['op'],data)
@@ -259,7 +259,7 @@ class Host:
             self.watcher=asyncio.create_task(self.monitor())
             self.ui.put(('connection','共享服务 · 支持原对话排队' if self.bridge.shared else '本机连接 · 支持原对话排队'))
             app=web.Application(client_max_size=95000)
-            for path in ('/','/app.js','/style.css','/manifest.webmanifest'):app.router.add_get(path,self.page)
+            for path in ('/','/app.js','/palette.js','/style.css','/manifest.webmanifest'):app.router.add_get(path,self.page)
             app.router.add_get('/ws',self.socket)
             self.runner=web.AppRunner(app,access_log=None,shutdown_timeout=2)
             await self.runner.setup();site=web.TCPSite(self.runner,'127.0.0.1',0);await site.start()

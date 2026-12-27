@@ -11,7 +11,7 @@ import urllib.request
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parent
-PAGES = ('.nojekyll', 'index.html', 'app.js', 'style.css', 'manifest.webmanifest', 'notify.js')
+PAGES = ('.nojekyll', 'index.html', 'app.js', 'palette.js', 'style.css', 'manifest.webmanifest', 'notify.js')
 PLUGIN = (
     '.codex-plugin/plugin.json', 'plugin.json', 'mcp.json', '.mcp.json', 'README.md',
     'assets/pocket.svg', 'skills/pocket-codex/SKILL.md', 'ui/pocket-codex.html',

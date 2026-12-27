@@ -28,7 +28,7 @@ button{cursor:pointer;background:transparent;border:1px solid var(--line);border
 <div id="qrBox" hidden><canvas id="qr" aria-label="手机配对二维码"></canvas><p>请用自己的手机扫码。请勿分享二维码，60 秒后自动隐藏。</p></div>
 <div class="row"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18Z"/></svg><div class="copy"><b>手机访问地址</b><p id="url">—</p></div></div></div>
 <h2>手机通知</h2><div class="card">
-<div class="row"><svg viewBox="0 0 24 24"><path d="M4 17h16l-2-3V9a6 6 0 0 0-12 0v5zM10 20a2 2 0 0 0 4 0"/></svg><div class="copy"><b>任务结束</b><p>手机发起的任务完成、失败或中断时提醒。</p></div><button class="switch" role="switch" aria-label="任务结束" id="notify_tasks" aria-checked="false" disabled></button></div>
+<div class="row"><svg viewBox="0 0 24 24"><path d="M4 17h16l-2-3V9a6 6 0 0 0-12 0v5zM10 20a2 2 0 0 0 4 0"/></svg><div class="copy"><b>任务结束</b><p>电脑或手机任务结束时提醒。回复预览可在手机上开启。</p></div><button class="switch" role="switch" aria-label="任务结束" id="notify_tasks" aria-checked="false" disabled></button></div>
 <div class="row"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="17" rx="3"/><rect x="8" y="2" width="8" height="6" rx="2" fill="var(--panel)"/><path d="m8 14 3 3 5-6"/></svg><div class="copy"><b>审批提醒</b><p>有操作需要你批准时提醒，仍由你决定是否允许。</p></div><button class="switch" role="switch" aria-label="审批提醒" id="notify_approvals" aria-checked="false" disabled></button></div></div>
 <p id="push" class="fine"></p><h2>连接方式</h2><div class="card">
 <div class="row"><svg viewBox="0 0 24 24"><path d="M9 15l6-6m-4-3 2-2a5 5 0 0 1 7 7l-3 3m-4 4-2 2a5 5 0 0 1-7-7l3-3"/></svg><div class="copy"><b>固定入口</b><p id="configNote">管理 GitHub Pages、Secret Gist 和令牌。</p></div><button id="configure" disabled>配置</button></div>
@@ -251,7 +251,7 @@ async function connect(){
  if(connecting)return;connecting=true;
  try{
  if(parent!==window){
- try{const r=await rpc('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'pocket-codex',version:'0.5.5'},appCapabilities:{}},4500);
+ try{const r=await rpc('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'pocket-codex',version:'0.5.6'},appCapabilities:{}},4500);
  theme(r.hostContext);mode='mcp';post({method:'ui/notifications/initialized',params:{}})}
  catch(e){if(!window.openai?.callTool)throw e}
  }

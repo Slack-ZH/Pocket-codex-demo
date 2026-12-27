@@ -1,5 +1,5 @@
 """Small, allow-listed interface to Codex app-server over stdio or a shared socket."""
-import asyncio, contextlib, json, os, shutil, sys, uuid
+import asyncio, contextlib, json, os, shutil, sys, uuid, sqlite3
 from pathlib import Path
 
 from transfers import Files, TransferError, IMAGES
@@ -9,6 +9,26 @@ import time
 
 def codex_home():
     return Path(os.environ.get('CODEX_HOME') or Path.home()/'.codex').resolve()
+
+def published_replies():
+    """Read only indexes. A new publication is distinct from edits and tool progress."""
+    path=codex_home()/'state_5.sqlite'
+    try:
+        with contextlib.closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=.35)) as db:
+            return {tid:(last,bool(unread),rev) for tid,last,unread,rev in db.execute(
+                "SELECT r.thread_id,r.last_published_turn,r.first_unread_turn,r.revision "
+                "FROM thread_read_receipts r JOIN threads t ON t.id=r.thread_id "
+                "WHERE t.archived=0 AND t.source IN ('vscode','appServer','app_server') "
+                "AND t.attached_thread_parent_id IS NULL")}
+    except (OSError,sqlite3.Error):return None
+
+def notice_target(tid):
+    return uuid.uuid5(uuid.NAMESPACE_URL,'pocket-codex/notice/'+tid).hex
+
+def last_answer(turn):
+    return next((item.get('text','') for item in reversed(turn.get('items',[]))
+        if item.get('type')=='agentMessage' and item.get('phase') not in ('commentary','analysis')
+        and item.get('text')), '')
 
 def cli():
     local=Path(os.environ.get('LOCALAPPDATA',''))/'Programs'/'OpenAI'/'Codex'/'bin'/'codex.exe'
@@ -105,6 +125,19 @@ def check_disk(path):
         return 'unknown'
     except (OSError,ValueError,KeyError): return 'unknown'
 
+def task_clock(thread,working,active_id=None):
+    """A separate stdio reader can label a running desktop turn interrupted.
+    Require a live task and an unfinished, matching turn before timing it."""
+    turns=thread.get('turns') or []
+    if not working or not turns:return {}
+    turn=turns[-1]
+    if active_id and active_id!=turn.get('id'):return {}
+    if turn.get('completedAt') is not None or turn.get('status') in ('completed','failed'):return {}
+    started=turn.get('startedAt')
+    if not isinstance(started,(int,float)) or started<=0:return {}
+    if started>100000000000:started/=1000
+    return {'startedAt':started,'elapsedMs':max(0,int((time.time()-started)*1000))}
+
 def title(t):
     return ' '.join((t.get('name') or t.get('preview') or '新对话').split())[:65]
 def parent_id(t):
@@ -147,6 +180,12 @@ class Bridge:
         self.approvals={}; self.notices={}; self.stamps={}; self.lock=asyncio.Lock()
         self.process=None;self.reader=None; self.stream={}; self.parents={}; self.visible=set()
         self.session=None; self.ws=None; self.shared=False; self.endpoint=''
+        self.sidebar={}
+        self.lineage_checked=set()
+        self.publications=None
+        self.phone_unread={}
+        self.delivered={}
+        self.on_reply=None
 
         self.successor=None
         self.proxy=None; self.queued={}; self.queue_missing={}; self.releases=set()
@@ -314,10 +353,48 @@ class Bridge:
             self.drafts.pop(victim)
         return updated
 
-    def finish(self,tid,status):
+    def finish(self,tid,status,turn=None):
         if tid in self.tracking:
             self.tracking.pop(tid,None)
-            if self.on_finish:self.on_finish(status)
+            if self.on_reply and turn and turn.get('id'):
+                self.queue_reply(tid,turn['id'],status,turn)
+            elif self.on_finish:self.on_finish(status)
+
+    def queue_reply(self,tid,turn_id,status='completed',turn=None):
+        if not turn_id or not self.on_reply or (tid,turn_id) in self.delivered:return
+        self.delivered[tid,turn_id]=time.monotonic()
+        if len(self.delivered)>512:self.delivered.pop(next(iter(self.delivered)))
+        self.on_reply(tid,turn_id,status,turn)
+
+    async def watch_replies(self):
+        fresh=await asyncio.to_thread(published_replies)
+        if fresh is None:return
+        before,self.publications=self.publications,fresh
+        if before is None:return
+        for tid,(last,unread,rev) in fresh.items():
+            if not last or last==before.get(tid,(None,))[0]:continue
+            self.phone_unread[tid]=last
+            self.queue_reply(tid,last)
+
+    async def reply_detail(self,tid,turn_id,turn=None):
+        # A database ID alone never authorizes reading or pushing a conversation.
+        page=await self.call('thread/list',dict(currentAccountOnly=True,archived=False,
+            modelProviders=[],useStateDbOnly=True,includedThreadIds=[tid],limit=1,
+            sourceKinds=['vscode','appServer','cli']))
+        row=next((t for t in page['data'] if t.get('id')==tid and not t.get('ephemeral')
+                  and not t.get('attachedToThreadId')),None)
+        if not row:return None
+        if not turn or turn.get('id')!=turn_id or not last_answer(turn):
+            try:
+                result=await self.call('thread/turns/list',dict(threadId=tid,limit=6,itemsView='full',sortDirection='desc'))
+                turns=result['data']
+            except (Friendly,KeyError):
+                full=(await self.call('thread/read',dict(threadId=tid,includeTurns=True)))['thread']
+                if full.get('id')!=tid:return None
+                turns=full.get('turns',[])
+            turn=next((t for t in turns if t.get('id')==turn_id),None)
+        if not turn or turn.get('status') not in ('completed','failed','interrupted'):return None
+        return dict(title=title(row),body=last_answer(turn),target=notice_target(tid),status=turn['status'])
 
     async def poll_queue(self):
         # Only watch our own submissions. Correlate by client id, never by text.
@@ -330,7 +407,7 @@ class Bridge:
                 if t['id']!=tid or self.tracking.get(tid)!=(ident,started):continue
                 turn=next((r for r in reversed(t.get('turns',[])) if any(i.get('type')=='userMessage' and i.get('clientId')==ident for i in r.get('items',[]))),None)
                 if turn and turn.get('status') in ('completed','failed','interrupted') and await asyncio.to_thread(check_disk,t.get('path'))!='desktop':
-                    self.finish(tid,turn['status'])
+                    self.finish(tid,turn['status'],turn)
             except (Friendly,KeyError):pass
 
     async def enqueue(self,tid,text,inputs=None,options=None):
@@ -468,7 +545,7 @@ class Bridge:
             self.release_later(tid)
             self.approvals={k:v for k,v in self.approvals.items() if v[0]!=tid}
             status=p['turn'].get('status')
-            self.finish(tid,status)
+            self.finish(tid,status,p['turn'])
             if status=='failed':self.notices[tid]='任务失败，请在电脑端检查登录、额度和网络。'
             elif status=='interrupted':self.notices[tid]='任务已停止'
             self.mark(tid)
@@ -497,23 +574,68 @@ class Bridge:
         original=root if parent and root in self.visible and root not in seen else None
         return {**brief(t),'kind':kind,'originalId':original}
 
+    async def sidebar_pages(self,method,params):
+        cursor=None
+        seen=set()
+        while True:
+            request={**params,'limit':100}
+            if cursor:request['cursor']=cursor
+            page=await self.call(method,request)
+            for item in page['data']:yield item
+            cursor=page.get('nextCursor')
+            if not cursor:break
+            if cursor in seen:raise Friendly('对话分页没有更新，请稍后刷新。')
+            seen.add(cursor)
+
     async def listing(self):
-        opts={'limit':45,'currentAccountOnly':True,'sortKey':'updated_at','archived':False}
-        # Keep CLI jobs from displacing the desktop's recent conversations.
-        main=await self.call('thread/list',{**opts,'sourceKinds':['vscode','appServer','cli']})
-        extra=await self.call('thread/list',{**opts,'sourceKinds':['exec','unknown']})
+        # The default provider and filesystem scan can omit other desktop chats
+        # and report old timestamps. Keep the native account filter on every page.
+        opts=dict(currentAccountOnly=True,archived=False,modelProviders=[],
+                  useStateDbOnly=True,sortKey='updated_at',sortDirection='desc')
+        sources=['vscode','appServer','cli','exec','unknown']
+        try:
+            projects=[p async for p in self.sidebar_pages('project/list',{})]
+            sections=[s async for s in self.sidebar_pages('threadSection/list',{})]
+        except Friendly:
+            projects,sections=[],[]
         rows={}
-        for t in main['data']+extra['data']:
-            if t.get('ephemeral') or not t.get('cwd') or not Path(t['cwd']).is_dir():continue
-            rows[t['id']]=t
-        def lineage():
-            return {tid:parent_id(t) for tid,t in rows.items()}
-        found=await asyncio.to_thread(lineage)
+        async for t in self.sidebar_pages('thread/list',{**opts,'sourceKinds':sources}):
+            if not t.get('ephemeral') and t.get('cwd') and not t.get('attachedToThreadId'):
+                rows[t['id']]=t
+        # Section membership alone does not encode the manually dragged order.
+        groups=[]
+        for s in sections:
+            order=[]
+            query={**opts,'sourceKinds':sources,'sectionId':s['id'],
+                   'sortKey':'section_position','sortDirection':'asc'}
+            async for t in self.sidebar_pages('thread/list',query):
+                if t['id'] in rows:order.append(t['id'])
+            groups.append(dict(id=s['id'],name=s['name'],pinned=s['name']=='Pinned',ids=order))
+        roots={}
+        def normal(path):
+            return os.path.normcase(os.path.normpath(str(path).removeprefix('\\\\?\\')))
+        for p in projects:
+            for root in p.get('roots',[]):
+                path=root.get('path') if isinstance(root,dict) else root
+                if path:roots.setdefault(normal(path),p['id'])
+        def inspect_rows():
+            return {tid:parent_id(t) for tid,t in rows.items() if tid not in self.lineage_checked}
+        found=await asyncio.to_thread(inspect_rows)
+        self.lineage_checked=set(rows)
         self.parents.update({tid:v for tid,v in found.items() if isinstance(v,str) and v!=tid})
         self.visible=set(rows)
         self.known.update(rows)
-        result=[self.describe(t) for t in rows.values()]
-        return sorted(result,key=lambda x:(x['kind'] in ('exec','fork'),-x['time']))
+        self.sidebar={'projects':[dict(id=p['id'],name=p['name']) for p in projects],
+                      'sections':groups}
+        receipts=await asyncio.to_thread(published_replies) or {}
+        result=[]
+        for tid,t in rows.items():
+            project=t.get('projectId') or roots.get(normal(t['cwd']))
+            last,unread,rev=receipts.get(tid,(None,False,None))
+            result.append({**self.describe(t),'projectId':project,'target':notice_target(tid),
+              'unread':bool(unread or (last and self.phone_unread.get(tid)==last)),
+              'published':last,'readVersion':rev})
+        return sorted(result,key=lambda x:-x['time'])
     async def snapshot(self,tid):
         if tid in self.fresh:
             return {**self.describe(self.known[tid]),'items':[],'state':'idle','approval':None,'notice':''}
@@ -570,7 +692,8 @@ class Bridge:
             self.approvals={k:v for k,v in self.approvals.items() if v[0]!=tid}
             approval=None
             self.release_later(tid)
-        return {**self.describe(t),'items':items,'queuePreview':preview,'working':working,'model':t.get('model'),'effort':t.get('reasoningEffort'),
+        shown=next((x.get('id') for x in reversed(t.get('turns',[])) if x.get('status')=='completed' and last_answer(x)),None)
+        return {**self.describe(t),**task_clock(t,working,self.active.get(tid)),'items':items,'target':notice_target(tid),'shownTurn':shown,'queuePreview':preview,'working':working,'model':t.get('model'),'effort':t.get('reasoningEffort'),
                 'sharedTurn':self.shared_watch.get(tid),'files':await asyncio.to_thread(self.files.outputs,tid,t,items),'state':state,'approval':approval,'notice':notice,'canQueue':state=='desktop' and self.describe(t)['kind']=='desktop' and t.get('canAcceptDirectInput') is not False}
     async def handle(self,d):
         try:return await self.dispatch(d)
@@ -582,9 +705,13 @@ class Bridge:
             if self.successor:
                 return await self.successor.handle(d)
             op=d.get('op');tid=d.get('id')
-            if op=='approvals':return {'pending':self.approvals_for_phone()}
+            if op=='approvals':
+                extra=self.notice_state(d) if getattr(self,'notice_state',None) and d.get('pushVersion')==51 else {}
+                return {'pending':self.approvals_for_phone(),**extra}
             if op=='models':return {'models':await self.catalog()}
-            if op=='list':return {'threads':await self.listing()}
+            if op=='list':
+                threads=await self.listing()
+                return {'threads':threads,**self.sidebar}
             if op=='new':
                 if tid and tid not in self.known:raise Friendly('请先选择项目。')
                 cwd=Path(self.known[tid]['cwd']) if tid else MOBILE

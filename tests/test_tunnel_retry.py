@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from plugin_sandbox import MemoryStore, sandbox
 
 root = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(Path(os.environ.get('POCKET_TEST_PLUGIN', root/'dist/PocketCodex-0.5.5-Windows-x64/pocket-codex')).resolve()))
+sys.path.insert(0, str(Path(os.environ.get('POCKET_TEST_PLUGIN', root/'dist/PocketCodex-0.5.6-Windows-x64/pocket-codex')).resolve()))
 import server
 import locator
 REAL_PUBLISH = locator.publish

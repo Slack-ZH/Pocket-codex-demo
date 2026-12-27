@@ -2,9 +2,11 @@
 
 在手机上查看和继续 Windows 电脑里的 Codex 对话。电脑负责执行任务，手机可以发消息、传文件、同步草稿，并处理插件收到的审批。
 
-**[下载 Windows x64 整合包](https://github.com/Slack-ZH/Pocket-codex-demo/releases/download/v0.5.5/PocketCodex-0.5.5-Windows-x64.zip)**　·　[校验文件](https://github.com/Slack-ZH/Pocket-codex-demo/releases/download/v0.5.5/SHA256SUMS.txt)　·　[详细部署与排查](docs/部署指南.md)
+**[下载 Windows x64 整合包](https://github.com/Slack-ZH/Pocket-codex-demo/releases/download/v0.5.6/PocketCodex-0.5.6-Windows-x64.zip)**　·　[校验文件](https://github.com/Slack-ZH/Pocket-codex-demo/releases/download/v0.5.6/SHA256SUMS.txt)　·　[详细部署与排查](docs/部署指南.md)
 
-**0.5.5 更新**　修复升级后侧栏空白或提示「未知的 UI 资源 URI」的问题。旧入口会打开新版设置页。固定入口的隧道意外断开后，插件会自动重试。已安装旧版请先看下方「升级与卸载」。
+**0.5.6 更新**　手机按桌面的置顶和项目排列对话，右侧蓝点标记未读回复，任务执行时显示已用时间。切回应用后会自动检查连接，同步期间可以先点选对话。使用固定网址的用户请同时升级电脑插件和手机网页。
+
+**通知预览**　默认只提醒任务状态。需要显示对话名和回复开头时，在已订阅的手机上点「开启回复预览」。预览可能出现在锁屏上，可随时关闭。点带预览的通知可打开对应对话。
 
 ## 1. 部署前准备
 
@@ -43,7 +45,7 @@ codex plugin add pocket-codex@pocket-codex-local
 codex plugin list --marketplace pocket-codex-local
 ```
 
-第一条末尾的点代表当前目录。列表中应能看到 `pocket-codex`、`0.5.5` 和 `installed, enabled`。保留解压目录，保存工作后完全退出并重新打开 Codex。在左侧栏找到 **Pocket Codex**，入口隐藏时可到「更多 → 自定义边栏」勾选。
+第一条末尾的点代表当前目录。列表中应能看到 `pocket-codex`、`0.5.6` 和 `installed, enabled`。保留解压目录，保存工作后完全退出并重新打开 Codex。在左侧栏找到 **Pocket Codex**，入口隐藏时可到「更多 → 自定义边栏」勾选。
 
 <details>
 <summary>可选方式 · 双击安装</summary>
@@ -56,10 +58,10 @@ codex plugin list --marketplace pocket-codex-local
 
 1. 在电脑的 Pocket Codex 设置中选择「仅本次扫码 → 开始」。
 2. 等「远程通道」显示「已就绪」，点「显示配对码」，用自己的手机扫码打开。
-3. 手机顶部应显示「已连接」。在「最近对话」里核对项目，再打开一条已知对话，确认能看到原有内容。
+3. 手机顶部应显示「已连接」。在对话列表里核对置顶和项目，再打开一条已知对话，确认能看到原有内容。
 4. 试用结束后在电脑点「结束」。临时通道随即失效，下次使用需要重新扫码。
 
-下图取自手机实机截图，对话标题和消息已换成作品集示例。左图用于核对连接状态，右图展示打开电脑原对话后的界面。
+下图为旧版手机实机截图，对话标题和消息已换成作品集示例。左图用于核对连接状态，右图展示打开电脑原对话后的界面。
 
 <p align="center">
   <img src="docs/images/recent.png" width="320" alt="手机已连接，最近对话中显示搭建个人作品集等示例任务">
@@ -72,13 +74,13 @@ codex plugin list --marketplace pocket-codex-local
 
 | 步骤 | 在哪里操作 | 具体做法 |
 | --- | --- | --- |
-| ① 发布手机网页 | [新建 GitHub 仓库](https://github.com/new) | 例如命名为 `pocket-home`。只把整合包 `GitHub-Pages` 里的六个文件放到 `main` 根目录，保留隐藏文件 `.nojekyll` |
+| ① 发布手机网页 | [新建 GitHub 仓库](https://github.com/new) | 例如命名为 `pocket-home`。只把整合包 `GitHub-Pages` 里的七个文件放到 `main` 根目录，保留隐藏文件 `.nojekyll` |
 | ② 取得首页地址 | 仓库 Settings → Pages | 选择 Deploy from a branch → `main` → `/(root)`，保存。等发布完成，用手机打开 `https://你的用户名.github.io/pocket-home/` 检查页面 |
 | ③ 取得 Gist ID | [新建 Secret Gist](https://gist.github.com/) | 只建一个文件 `pocket-codex.json`，填入 `{}`，点 Create secret gist。复制网址最后一段 ID |
 | ④ 创建令牌 | [GitHub Tokens (classic)](https://github.com/settings/tokens) | 用创建 Gist 的账号生成经典令牌，设定有效期，权限只勾选 `gist`。插件会拒绝额外权限 |
 | ⑤ 完成配对 | 电脑 Pocket Codex → 固定入口 → 配置 | 在本机弹窗填入 Pages 首页、Gist ID 和令牌，保存并开启「允许手机连接」。等待通道就绪，再显示配对码并扫码 |
 
-网页文件共六个，分别是 `index.html`、`app.js`、`style.css`、`manifest.webmanifest`、`notify.js` 和 `.nojekyll`。不要把整个安装包、令牌或电脑配置传到网页仓库。
+网页文件共七个，分别是 `index.html`、`app.js`、`palette.js`、`style.css`、`manifest.webmanifest`、`notify.js` 和 `.nojekyll`。不要把整个安装包、令牌或电脑配置传到网页仓库。
 
 **验证重连**　手机收藏不含 `#` 的 Pages 首页。在电脑点「重新连接」，等待就绪后，用原浏览器重新打开收藏的网址。有效配对可沿用 30 天。iPhone 主屏幕连接、通知和换机步骤见[详细指南](docs/部署指南.md)。
 
@@ -87,7 +89,7 @@ codex plugin list --marketplace pocket-codex-local
 | 现象 | 先检查 |
 | --- | --- |
 | 找不到市场清单 | 确认下载了 Releases 里的整合包，且终端与 `install.cmd` 在同一层 |
-| 更新后侧栏空白或提示「未知的 UI 资源 URI」 | 核对已启用 0.5.5，保存工作后完全退出并重开 Codex，再点左侧的 Pocket Codex。无需清除手机配对或重建 Gist |
+| 更新后侧栏空白或提示「未知的 UI 资源 URI」 | 核对已启用 0.5.6，保存工作后完全退出并重开 Codex，再点左侧的 Pocket Codex。无需清除手机配对或重建 Gist |
 | 电脑没有插件入口 | 用 `codex plugin list --marketplace pocket-codex-local` 核对安装状态，再重启桌面端并检查侧栏 |
 | 远程通道一直未就绪 | 检查电脑网络、隧道程序是否被隔离、手机能否访问临时网址。Quick Tunnel 适合测试，可能临时中断 |
 | 固定页面 404 或反复要求扫码 | 核对 Pages 发布目录、网址大小写、Gist ID、令牌有效期和浏览器存储。先别清除网站数据 |
@@ -97,6 +99,8 @@ codex plugin list --marketplace pocket-codex-local
 
 <details>
 <summary>升级与卸载</summary>
+
+使用固定入口时，将新包中 `GitHub-Pages` 的七个文件覆盖到原站点，保留网址、配对和 Gist。发布后从后台关闭手机应用再重新打开。单次扫码直接使用新插件内置的网页。
 
 先在插件中关闭自启动和手机连接，保存任务并退出 Codex 桌面端。运行 `codex plugin marketplace list`，确认旧路径确实属于此插件，且该市场没有其他需要保留的插件。要移除旧版及其专用市场，可在 PowerShell 运行以下命令。
 

@@ -84,7 +84,9 @@ html,body{width:100%;height:100%;overflow:hidden;overscroll-behavior:none}
   #hint{margin:1px 4px 6px;font-size:12px}
   .thread:active{background:var(--light);opacity:.95}
 }
-#shell.typing{padding-top:0}
+/* Keep focus scrolling inside the editable field, outside the app shell. */
+#shell[data-view=chat]{overflow:clip}
+#shell.typing{padding-top:max(0px,calc(env(safe-area-inset-top,0px) - var(--pan,0px)))}
 .typing header{min-height:44px;height:44px;padding-inline:15px}
 .typing #title b{font-size:15px}
 .typing #title small{font-size:11px}
@@ -165,7 +167,7 @@ html,body{width:100%;height:100%;overflow:hidden;overscroll-behavior:none}
 .copyFallback{position:fixed;left:0;top:0;opacity:0;width:1px;height:1px}
 
 #shell:has(#permission:not([hidden])) #toast{top:calc(59px + env(safe-area-inset-top));bottom:auto}
-#shell.typing:has(#permission:not([hidden])) #toast{top:46px}
+#shell.typing:has(#permission:not([hidden])) #toast{top:calc(46px + max(0px,env(safe-area-inset-top,0px) - var(--pan,0px)))}
 #gate>p{max-width:335px;text-wrap:balance}
 #gate .halo{flex:none}
 #joinHome button{flex-shrink:0}
@@ -179,6 +181,9 @@ html,body{width:100%;height:100%;overflow:hidden;overscroll-behavior:none}
   -webkit-text-size-adjust:100%;text-size-adjust:100%
 }
 html,body{background:var(--bg)}
+@media(max-width:740px),(pointer:coarse),(display-mode:standalone){
+  html,body{background:var(--surface)}
+}
 #shell{background:var(--surface)}
 header{background:var(--surface);border-color:var(--muted);min-height:58px}
 header .brand{font-size:18px;gap:10px;letter-spacing:-.45px}
@@ -204,7 +209,8 @@ button:active{opacity:.8}
 #clearFind{flex:none;width:44px;height:44px}
 #clearFind svg{height:19px;width:19px}
 .homeActions{gap:4px 16px}
-#shareHome,#pushToggle{background:none;color:var(--accent);border-radius:0;padding:0 2px;gap:7px;font-size:13px;min-height:44px;margin:4px 0 0}
+#shareHome,#pushToggle,#pushCheck,#previewToggle{background:none;color:var(--accent);border-radius:0;padding:0 2px;gap:7px;font-size:13px;min-height:44px;margin:4px 0 0}
+#pushCheck{color:var(--dim)}
 #pushToggle.on{background:none}
 #shareHome svg,#pushToggle svg{height:17px;width:17px}
 #saveTip{margin:5px 0 10px;padding:10px 12px}
@@ -302,7 +308,8 @@ pre{background:var(--code);color:var(--ink);font-size:14px;tab-size:2}
 #shell.installed #log,#shell.installed #opening{touch-action:pan-y pinch-zoom}
 #shell.installed #log pre{touch-action:auto}
 /* Execution belongs to the scrollable timeline. Only the queued preview stays by the input. */
-#activity{display:flex;align-items:center;height:22px;padding-left:2px;color:var(--accent)}
+#activity{display:flex;align-items:center;gap:9px;min-height:24px;padding-left:2px;color:var(--accent)}
+#thinkingTime{color:var(--dim);font-size:13px;line-height:20px;font-weight:450;font-variant-numeric:tabular-nums;white-space:nowrap}
 #entries:has(.msg)+#emptyChat[hidden]+#activity{margin-top:-9px}
 #activity span{display:block;width:15px;height:15px;border-radius:50%;border:2px solid var(--light);border-top-color:currentColor;border-right-color:currentColor}
 @media(prefers-reduced-motion:no-preference){#activity span{animation:working .82s linear infinite}}
@@ -456,3 +463,56 @@ pre{background:var(--code);color:var(--ink);font-size:14px;tab-size:2}
   .paletteOption svg{position:absolute;right:4px;top:4px;box-shadow:0 0 0 2px var(--sheet)}
   .paletteSample{padding-inline:8px}
 }
+
+/* A compact desktop-style sidebar, using the phone's chosen palette. */
+#home .homeTitle{gap:8px;margin-bottom:12px}
+#home .homeTitle h1{font-size:23px;letter-spacing:-.5px;margin-right:auto}
+#refreshList{width:40px;height:40px;padding:0;border-radius:50%;color:var(--dim)}
+#refreshList svg{width:19px;height:19px}
+#refreshList:active{background:var(--wash)}
+#refreshList.syncing svg{animation:listSync .7s linear infinite}
+@keyframes listSync{to{transform:rotate(360deg)}}
+#list{padding-bottom:16px;overflow-anchor:none}
+#list .groupTitle,#list .projectRow,#list .thread,#list .projectEmpty,#list .moreRows{
+  box-sizing:border-box;display:flex;align-items:center;justify-content:flex-start;
+  width:100%;min-width:0;min-height:40px;margin:0;gap:9px;padding:0 8px;
+  font:400 15.5px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  color:var(--ink);background:transparent;border:0;border-radius:10px;text-align:left
+}
+#list .groupTitle{margin-top:17px;min-height:35px;font-size:14px;font-weight:600;color:var(--dim)}
+#list .groupTitle:first-child{margin-top:4px}
+#list .groupName,#list .threadName{display:block;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#list .projectRow{font-weight:500;margin-top:3px}
+#list .projectRow svg{flex:none;width:18px;height:18px;stroke-width:1.55}
+#list :is(.projectRow,.groupTitle) svg:last-child{width:15px;height:15px;color:var(--dim);opacity:.65}
+#list [aria-expanded=true] svg:last-child{transform:rotate(90deg)}
+#list .thread:before,#list .thread:after{display:none}
+#list .thread.nested,#list .projectEmpty,#list .projectRow~.moreRows{padding-left:35px}
+#list .projectEmpty,#list .moreRows{color:var(--dim);font-size:14px;min-height:36px}
+#list .thread[aria-current=true]{background:var(--wash)}
+#list button:active,#list .thread.pressed{background:var(--press)}
+#list button:focus-visible,#refreshList:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+@media(hover:hover){#list button:hover{background:var(--wash)}}
+#list .replyDot{display:none}
+#list .thread.unread .replyDot,#list .unread:not(.thread)::after{
+  content:"";display:block;position:static;flex:0 0 9px;width:9px;height:9px;
+  border-radius:50%;background:#1684ff;transform:none;margin-inline:3px 2px
+}
+#list .thread.unread .replyDot{margin-left:auto}
+#list .thread.waiting{background:var(--wash)}
+#list .thread.waiting .threadName:after{content:" · 同步中";color:var(--dim);font-size:12px}
+#back{position:relative}
+#back.hasReplies:after{content:"";position:absolute;top:7px;right:3px;width:8px;height:8px;border-radius:50%;background:#1684ff}
+#list :is(.projectRow,.groupTitle).unread svg:last-child{display:none}
+#replyBanner{
+  position:absolute;z-index:20;top:calc(9px + env(safe-area-inset-top));left:50%;
+  transform:translateX(-50%);display:grid;justify-items:stretch;justify-content:stretch;
+  width:min(430px,calc(100% - 24px));gap:2px;padding:11px 15px 12px;
+  text-align:left;background:var(--surface);color:var(--ink);border:1px solid var(--muted);
+  border-radius:18px;box-shadow:0 5px 26px #0002;line-height:1.4
+}
+#replyBanner>*{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#replyBanner small{font-size:12px;color:var(--dim);display:flex;align-items:center;gap:7px}
+#replyBanner small:before{content:"";width:7px;height:7px;border-radius:50%;background:#1684ff}
+#replyBanner strong{font-size:15px;font-weight:600}
+#replyBanner span{font-size:14px}
