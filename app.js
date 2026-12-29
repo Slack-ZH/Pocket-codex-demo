@@ -13,19 +13,24 @@ function syncDrawer(){
   $('drawerNotificationState').textContent=$('pushToggle')?.classList.contains('on')?'已开启':'未开启'
   $('drawerPaletteState').textContent=paletteNames[document.documentElement.dataset.palette]||'云白'
   $('drawerShare').hidden=!canShare||homeSlot
+  $('drawerNotificationCheck').hidden=$('pushCheck')?.hidden!==false
+  $('drawerNotifications').disabled=$('pushToggle')?.hidden!==false
 }
 function openDrawer(){
   if(activeView!=='home')return
   clearTimeout(drawerTimer);drawerOpen=true
   $('sideDrawer').hidden=false;$('drawerScrim').hidden=false
+  $('sideDrawer').classList.remove('closing');$('drawerScrim').classList.remove('closing')
   $('sideDrawer').classList.add('open');$('drawerScrim').classList.add('open')
   $('sideDrawer').setAttribute('aria-hidden','false');$('home').inert=true
-  syncDrawer();$('closeDrawer').focus({preventScroll:true})
+  syncDrawer()
 }
 function closeDrawer(){
+  if(!drawerOpen&&$('sideDrawer').hidden)return
   clearTimeout(drawerTimer);drawerOpen=false;$('sideDrawer').classList.remove('open');$('drawerScrim').classList.remove('open')
+  $('sideDrawer').classList.add('closing');$('drawerScrim').classList.add('closing')
   $('sideDrawer').setAttribute('aria-hidden','true');$('home').inert=false
-  drawerTimer=setTimeout(()=>{if(!drawerOpen){$('sideDrawer').hidden=true;$('drawerScrim').hidden=true}},220)
+  drawerTimer=setTimeout(()=>{if(!drawerOpen){$('sideDrawer').hidden=true;$('drawerScrim').hidden=true;$('sideDrawer').classList.remove('closing');$('drawerScrim').classList.remove('closing')}},230)
 }
 function openDrawerDiagnostics(){
   closeDrawer()
@@ -35,10 +40,15 @@ function openDrawerDiagnostics(){
   body.append(list,el('p','modelNote','这里只显示当前手机的连接和同步状态，不会显示配对密钥。'))
 }
 function drawerGestureStart(e){
-  if(drawerOpen||activeView!=='home'||$('sheet').open||e.touches.length!==1)return
+  if(activeView!=='home'||$('sheet').open||e.touches.length!==1)return
   const p=e.touches[0]
+  if(drawerOpen){
+    if(!e.target.closest('#sideDrawer')||e.target.closest('button,input,textarea,select,a,dialog,[contenteditable]'))return
+    drawerTouch={id:p.identifier,x:p.clientX,y:p.clientY,locked:false,mode:'close'}
+    return
+  }
   if(e.target.closest('button,input,textarea,select,a,dialog,[contenteditable],header'))return
-  drawerTouch={id:p.identifier,x:p.clientX,y:p.clientY,locked:false}
+  drawerTouch={id:p.identifier,x:p.clientX,y:p.clientY,locked:false,mode:'open'}
 }
 function drawerGestureMove(e){
   const g=drawerTouch,p=e.touches[0]
@@ -46,7 +56,7 @@ function drawerGestureMove(e){
   const dx=p.clientX-g.x,dy=Math.abs(p.clientY-g.y)
   if(!g.locked){
     if(Math.max(dx,dy)<8)return
-    if(dx<=0||dx<dy*1.2){drawerTouch=null;return}
+    if((g.mode==='open'&&dx<=0)||(g.mode==='close'&&dx>=0)||Math.abs(dx)<dy*1.2){drawerTouch=null;return}
     g.locked=true
   }
   if(e.cancelable)e.preventDefault()
@@ -55,7 +65,8 @@ function drawerGestureEnd(e){
   const g=drawerTouch,p=e.changedTouches[0];drawerTouch=null
   if(!g||!p||p.identifier!==g.id)return
   const dx=p.clientX-g.x,dy=Math.abs(p.clientY-g.y)
-  if(g.locked&&dx>Math.max(48,innerWidth*.12)&&dx>dy*1.2){if(e.cancelable)e.preventDefault();openDrawer()}
+  if(!g.locked||Math.abs(dx)<=Math.max(48,innerWidth*.12)||Math.abs(dx)<=dy*1.2)return
+  if(e.cancelable)e.preventDefault();g.mode==='open'?openDrawer():closeDrawer()
 }
 document.addEventListener('touchstart',drawerGestureStart,{passive:true,capture:true})
 document.addEventListener('touchmove',drawerGestureMove,{passive:false,capture:true})
@@ -63,13 +74,20 @@ document.addEventListener('touchend',drawerGestureEnd,{passive:false,capture:tru
 document.addEventListener('touchcancel',()=>{drawerTouch=null},{passive:true,capture:true})
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&drawerOpen){e.preventDefault();closeDrawer()}})
 $('drawerScrim').onclick=closeDrawer
-$('closeDrawer').onclick=closeDrawer
 $('drawerRefresh').onclick=()=>{closeDrawer();if(!paired){resumeConnection();return}refresh(true)}
 $('drawerReconnect').onclick=()=>{closeDrawer();userClosed=false;if(paired){wakePhone();refresh(true)}else resumeConnection()}
 $('drawerNotifications').onclick=()=>{$('pushToggle').click();setTimeout(syncDrawer,80)}
+$('drawerNotificationCheck').onclick=()=>{$('pushCheck').click();closeDrawer()}
 $('drawerAppearance').onclick=()=>{closeDrawer();$('palette').click()}
 $('drawerShare').onclick=()=>{closeDrawer();$('shareHome').click()}
 $('drawerDiagnostics').onclick=openDrawerDiagnostics
+$('drawerGuide').onclick=()=>{
+  closeDrawer();const body=sheet('使用说明'),list=el('div','drawerDiagnostics','')
+  for(const [label,value] of [['打开侧边栏','在对话列表页面向右滑动'],['收起侧边栏','向左滑动，或点外面的遮罩'],['对话操作','长按对话可置顶、归档、删除等'],['任务通知','先添加到主屏幕，再开启任务通知']]){const row=el('div','drawerDiagnosticRow','');row.append(el('span','',label),el('b','',value));list.append(row)}
+  body.append(list)
+}
+$('drawerReload').onclick=()=>{closeDrawer();setTimeout(()=>location.reload(),230)}
+$('drawerAbout').onclick=()=>{closeDrawer();const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','手机端 v0.5.9'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
 function setPalette(choice){
   const name=paintPalette(choice)
   $('palette').setAttribute('aria-label','配色设置，当前为'+paletteNames[name])
