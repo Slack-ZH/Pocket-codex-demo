@@ -566,6 +566,7 @@ function openThreadMenu(id){
   body.append(threadActionButton(t.pinned?'取消置顶':'置顶',t.pinned?'unpin':'pin'))
   body.append(threadActionButton('重命名','rename'))
   body.append(threadActionButton('移至项目','moveProject'))
+  body.append(threadActionButton('标记为未读','markUnread',{readVersion:t.readVersion}))
   body.append(threadActionButton('分叉','fork'))
   body.append(threadActionButton('归档','archive'))
   body.append(threadActionButton('删除','delete',{danger:true}))
@@ -595,7 +596,7 @@ async function runThreadAction(action,options={}){
   const button=document.activeElement
   if(button?.classList.contains('threadAction'))button.disabled=true
   try{
-    const result=await ask({op:'threadAction',id,action,confirm:action==='delete',name:options.name,projectId:options.projectId})
+    const result=await ask({op:'threadAction',id,action,confirm:action==='delete',name:options.name,projectId:options.projectId,readVersion:options.readVersion})
     if(result?.threads)renderList(result)
     dismissSheet()
     if(action==='fork'&&result?.forkedId){toast('已创建分叉对话');openChat(result.forkedId)}
@@ -604,6 +605,7 @@ async function runThreadAction(action,options={}){
     else if(action==='pin'||action==='unpin')toast(action==='pin'?'已置顶':'已取消置顶')
     else if(action==='rename')toast('名称已更新')
     else if(action==='moveProject')toast('项目已更新')
+    else if(action==='markUnread')toast('已标记为未读')
   }catch(e){toast(e.message);if(button)button.disabled=false}
 }
 const panel=$('sheet')

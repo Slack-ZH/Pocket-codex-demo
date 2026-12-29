@@ -724,7 +724,7 @@ class Bridge:
             if tid not in self.known:raise Friendly('请从最近对话中选择。')
             if op=='threadAction':
                 action=d.get('action')
-                if action not in ('archive','delete','pin','unpin','rename','moveProject','fork'):
+                if action not in ('archive','delete','pin','unpin','rename','moveProject','fork','markUnread'):
                     raise Friendly('不支持此对话操作。')
                 if action=='delete':
                     if d.get('confirm') is not True:raise Friendly('删除对话需要再次确认。')
@@ -743,6 +743,10 @@ class Bridge:
                     if project is not None and not any(p['id']==project for p in self.sidebar.get('projects',[])):
                         raise Friendly('目标项目不存在，请刷新后重试。')
                     await self.call('thread/metadata/update',{'threadId':tid,'projectId':project or ''})
+                elif action=='markUnread':
+                    revision=str(d.get('readVersion') or '')
+                    if not revision:raise Friendly('这条对话还没有可同步的阅读状态。')
+                    await self.call('thread/readState/update',{'threadId':tid,'expectedRevision':revision,'operation':{'type':'unread'}})
                 elif action in ('pin','unpin'):
                     pinned=next((s for s in self.sidebar.get('sections',[]) if s.get('pinned')),None)
                     if action=='pin' and not pinned:
