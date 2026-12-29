@@ -37,7 +37,7 @@ function openDrawerDiagnostics(){
 function drawerGestureStart(e){
   if(drawerOpen||activeView!=='home'||$('sheet').open||e.touches.length!==1)return
   const p=e.touches[0]
-  if(p.clientX>30||e.target.closest('button,input,textarea,select,a,dialog,[contenteditable],header'))return
+  if(e.target.closest('button,input,textarea,select,a,dialog,[contenteditable],header'))return
   drawerTouch={id:p.identifier,x:p.clientX,y:p.clientY,locked:false}
 }
 function drawerGestureMove(e){
