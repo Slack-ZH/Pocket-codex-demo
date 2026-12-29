@@ -407,7 +407,7 @@ list.addEventListener('touchstart',e=>{
       holdTriggered=true
       if(navigator.vibrate)navigator.vibrate(18)
       clickGuard={row:touchRow.row,until:performance.now()+700}
-      openThreadMenu(touchRow.row.dataset.id)
+      openThreadMenu(touchRow.row.dataset.id,{x:touchRow.x,y:touchRow.y})
     },520)
   }
   touchRow=row&&e.touches.length===1?{row,x:p.clientX,y:p.clientY,top:home.scrollTop,id:p.identifier,time:performance.now()}:null
@@ -557,12 +557,23 @@ function threadActionButton(label,action,options={}){
   b.onclick=()=>runThreadAction(action,options)
   return b
 }
-function openThreadMenu(id){
+function placeThreadMenu(point={}){
+  const panel=$('sheet')
+  if(!panel.open||!panel.classList.contains('threadMenuSheet'))return
+  const r=panel.getBoundingClientRect(),gap=10
+  const x=Number.isFinite(point.x)?point.x:innerWidth/2
+  const y=Number.isFinite(point.y)?point.y:innerHeight/2
+  const left=Math.max(12,Math.min(innerWidth-r.width-12,x-r.width/2))
+  const top=y+r.height+gap<=innerHeight-12?y+gap:Math.max(12,y-r.height-gap)
+  panel.style.left=Math.round(left)+'px'
+  panel.style.top=Math.round(top)+'px'
+}
+function openThreadMenu(id,point={}){
   if(!paired||busy)return
   const t=rowsData.find(row=>row.id===id)
   if(!t)return
-  const body=sheet('对话操作'),note=el('p','threadMenuNote',t.title||'新对话')
-  body.append(note)
+  const body=sheet('')
+  $('sheet').classList.add('threadMenuSheet')
   body.append(threadActionButton(t.pinned?'取消置顶':'置顶',t.pinned?'unpin':'pin'))
   body.append(threadActionButton('重命名','rename'))
   body.append(threadActionButton('移至项目','moveProject'))
@@ -570,8 +581,8 @@ function openThreadMenu(id){
   body.append(threadActionButton('分叉','fork'))
   body.append(threadActionButton('归档','archive'))
   body.append(threadActionButton('删除','delete',{danger:true}))
-  $('sheetTitle').textContent='对话操作'
   body.querySelectorAll('.threadAction').forEach(button=>button.dataset.threadId=id)
+  requestAnimationFrame(()=>placeThreadMenu(point))
 }
 function openProjectMenu(id){
   const t=rowsData.find(row=>row.id===id),body=sheet('移至项目')
@@ -661,7 +672,7 @@ $('sheet').addEventListener('click',e=>{
   if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dismissSheet()
 })
 $('sheet').addEventListener('cancel',e=>{e.preventDefault();dismissSheet()})
-$('sheet').onclose=()=>{if($('sheet').open)return;$('sheet').classList.remove('modelSheet');if(downloadURL)URL.revokeObjectURL(downloadURL);downloadURL='';$('sheetBody').replaceChildren()}
+$('sheet').onclose=()=>{if($('sheet').open)return;$('sheet').classList.remove('modelSheet','threadMenuSheet');$('sheet').style.left='';$('sheet').style.top='';if(downloadURL)URL.revokeObjectURL(downloadURL);downloadURL='';$('sheetBody').replaceChildren()}
 const effortLabels={none:'关闭',minimal:'最少',low:'低',medium:'中',high:'高',xhigh:'很高',max:'最大',ultra:'超高',persistent:'持续'}
 function drawTools(t){
   const p=prefs.get(current),badge=$('modelBadge')

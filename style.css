@@ -508,6 +508,15 @@ pre{background:var(--code);color:var(--ink);font-size:14px;tab-size:2}
 #sheetBody .threadAction small{margin-left:auto;color:var(--dim);font-size:12px}
 #sheetBody .threadMenuNote{margin:4px 2px 12px;color:var(--dim);font-size:13px;line-height:1.45;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #sheetBody .threadProjectList{display:grid;gap:2px}
+#sheet.threadMenuSheet{position:fixed;margin:0;width:min(232px,calc(100vw - 24px));max-height:none;padding:8px;border-radius:16px;overflow:visible;background:var(--sheet);box-shadow:0 12px 36px #0003;transform:none}
+#sheet.threadMenuSheet::backdrop{background:transparent}
+#sheet.threadMenuSheet>.row,#sheet.threadMenuSheet #sheetTitle,#sheet.threadMenuSheet #dismiss{display:none}
+#sheet.threadMenuSheet #sheetBody{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+#sheet.threadMenuSheet #sheetBody .threadAction{box-sizing:border-box;min-height:40px;padding:8px 9px;border:0;border-radius:10px;background:var(--wash);font-size:13px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#sheet.threadMenuSheet #sheetBody .threadAction:active{background:var(--press)}
+#sheet.threadMenuSheet #sheetBody .threadAction.danger{grid-column:1 / -1;background:color-mix(in srgb,#d33b46 10%,var(--wash));color:#d33b46}
+#sheet.threadMenuSheet[open]{animation:threadMenuIn .14s cubic-bezier(.2,.72,.2,1)}
+@keyframes threadMenuIn{from{opacity:0;transform:translateY(4px) scale(.96)}to{opacity:1;transform:none}}
 #back{position:relative}
 #back.hasReplies:after{content:"";position:absolute;top:7px;right:3px;width:8px;height:8px;border-radius:50%;background:#1684ff}
 #list :is(.projectRow,.groupTitle).unread svg:last-child{display:none}
