@@ -2,6 +2,74 @@
 const $=id=>document.getElementById(id), encoder=new TextEncoder(),decoder=new TextDecoder()
 let paired=false, ws=null, current='', activeView='gate', snapshot=null, busy=false, reading=false, retryTimer, delay=1200,toastTimer, lastHash='', userClosed=false, tick=0
 const paletteNames={white:'云白',blue:'蓝白',green:'原版墨绿'}
+let drawerOpen=false,drawerTimer=0,drawerTouch=null,lastListSync=0
+function syncDrawer(){
+  const dot=$('drawerDot'),state=$('drawerStatus'),detail=$('drawerSyncText')
+  if(!dot||!state||!detail)return
+  dot.classList.toggle('online',paired&&!!ws&&ws.readyState===1)
+  state.textContent=paired?'已连接':(navigator.onLine===false?'网络离线':'未连接')
+  detail.textContent=paired?(lastListSync?'上次同步 '+new Date(lastListSync).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'已连接，等待同步'):'等待连接电脑'
+  $('drawerThreadCount').textContent=sidebarData?.threads?.length?sidebarData.threads.length+' 条':'暂无'
+  $('drawerNotificationState').textContent=$('pushToggle')?.classList.contains('on')?'已开启':'未开启'
+  $('drawerPaletteState').textContent=paletteNames[document.documentElement.dataset.palette]||'云白'
+  $('drawerShare').hidden=!canShare||homeSlot
+}
+function openDrawer(){
+  if(activeView!=='home')return
+  clearTimeout(drawerTimer);drawerOpen=true
+  $('sideDrawer').hidden=false;$('drawerScrim').hidden=false
+  $('sideDrawer').classList.add('open');$('drawerScrim').classList.add('open')
+  $('sideDrawer').setAttribute('aria-hidden','false');$('home').inert=true
+  syncDrawer();$('closeDrawer').focus({preventScroll:true})
+}
+function closeDrawer(){
+  clearTimeout(drawerTimer);drawerOpen=false;$('sideDrawer').classList.remove('open');$('drawerScrim').classList.remove('open')
+  $('sideDrawer').setAttribute('aria-hidden','true');$('home').inert=false
+  drawerTimer=setTimeout(()=>{if(!drawerOpen){$('sideDrawer').hidden=true;$('drawerScrim').hidden=true}},220)
+}
+function openDrawerDiagnostics(){
+  closeDrawer()
+  const body=sheet('同步诊断'),list=el('div','drawerDiagnostics','')
+  const rows=[['连接状态',paired?'已连接':'未连接'],['网络状态',navigator.onLine===false?'离线':'在线'],['对话数量',String(sidebarData?.threads?.length||0)],['当前页面',activeView==='home'?'对话列表':activeView==='chat'?'对话':'连接页'],['通知状态',$('pushToggle')?.classList.contains('on')?'已开启':'未开启']]
+  for(const [label,value] of rows){const row=el('div','drawerDiagnosticRow','');row.append(el('span','',label),el('b','',value));list.append(row)}
+  body.append(list,el('p','modelNote','这里只显示当前手机的连接和同步状态，不会显示配对密钥。'))
+}
+function drawerGestureStart(e){
+  if(drawerOpen||activeView!=='home'||$('sheet').open||e.touches.length!==1)return
+  const p=e.touches[0]
+  if(p.clientX>30||e.target.closest('button,input,textarea,select,a,dialog,[contenteditable],header'))return
+  drawerTouch={id:p.identifier,x:p.clientX,y:p.clientY,locked:false}
+}
+function drawerGestureMove(e){
+  const g=drawerTouch,p=e.touches[0]
+  if(!g||e.touches.length!==1||!p||p.identifier!==g.id)return
+  const dx=p.clientX-g.x,dy=Math.abs(p.clientY-g.y)
+  if(!g.locked){
+    if(Math.max(dx,dy)<8)return
+    if(dx<=0||dx<dy*1.2){drawerTouch=null;return}
+    g.locked=true
+  }
+  if(e.cancelable)e.preventDefault()
+}
+function drawerGestureEnd(e){
+  const g=drawerTouch,p=e.changedTouches[0];drawerTouch=null
+  if(!g||!p||p.identifier!==g.id)return
+  const dx=p.clientX-g.x,dy=Math.abs(p.clientY-g.y)
+  if(g.locked&&dx>Math.max(48,innerWidth*.12)&&dx>dy*1.2){if(e.cancelable)e.preventDefault();openDrawer()}
+}
+document.addEventListener('touchstart',drawerGestureStart,{passive:true,capture:true})
+document.addEventListener('touchmove',drawerGestureMove,{passive:false,capture:true})
+document.addEventListener('touchend',drawerGestureEnd,{passive:false,capture:true})
+document.addEventListener('touchcancel',()=>{drawerTouch=null},{passive:true,capture:true})
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&drawerOpen){e.preventDefault();closeDrawer()}})
+$('drawerScrim').onclick=closeDrawer
+$('closeDrawer').onclick=closeDrawer
+$('drawerRefresh').onclick=()=>{closeDrawer();if(!paired){resumeConnection();return}refresh(true)}
+$('drawerReconnect').onclick=()=>{closeDrawer();userClosed=false;if(paired){wakePhone();refresh(true)}else resumeConnection()}
+$('drawerNotifications').onclick=()=>{$('pushToggle').click();setTimeout(syncDrawer,80)}
+$('drawerAppearance').onclick=()=>{closeDrawer();$('palette').click()}
+$('drawerShare').onclick=()=>{closeDrawer();$('shareHome').click()}
+$('drawerDiagnostics').onclick=openDrawerDiagnostics
 function setPalette(choice){
   const name=paintPalette(choice)
   $('palette').setAttribute('aria-label','配色设置，当前为'+paletteNames[name])
@@ -24,7 +92,7 @@ $('palette').onclick=()=>{
     option.append(sample,el('b','',label),glyph('M5 12l4.5 4.5L19 7'))
     option.onclick=()=>{
       setPalette(name)
-      try{localStorage.setItem(paletteKey,name);dismissSheet()}
+      try{localStorage.setItem(paletteKey,name);syncDrawer();dismissSheet()}
       catch{note.textContent='已切换配色。浏览器限制了存储，刷新后可能恢复默认。'}
     }
     group.append(option)
@@ -42,6 +110,7 @@ function enter(node,dx=0,dy=0,ms=218){
 }
 function show(name,fromSwipe=false){
   const prev=activeView
+  if(name!=='home'&&drawerOpen)closeDrawer()
   if(name!=='chat')stopThinkingClock()
   resetEdge()
   if(prev!=='chat'&&name==='chat')rememberChat()
@@ -195,6 +264,7 @@ for(const [id,path] of [['pushToggle','M6 10a6 6 0 1 1 12 0c0 4 2 5 2 6H4c0-1 2-
 }
 function status(text,online=false){
   $('status').classList.toggle('online',online);$('status').lastElementChild.textContent=text
+  syncDrawer()
 }
 function toast(text){clearTimeout(toastTimer);$('toast').textContent=text;$('toast').hidden=false;toastTimer=setTimeout(()=>$('toast').hidden=true,4200)}
 function gate(title,text,retry=false){
@@ -1022,6 +1092,7 @@ async function refresh(manual=false){
       const r=await ask({op:'list'})
       if(viewVersion===route&&session===ws&&!current&&!busy){
         renderList(r)
+        lastListSync=Date.now();syncDrawer()
         if(manual)toast('对话已刷新')
       }
     }
