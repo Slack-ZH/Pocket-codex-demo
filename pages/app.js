@@ -33,7 +33,6 @@ function closeDrawer(){
   drawerTimer=setTimeout(()=>{if(!drawerOpen){$('sideDrawer').hidden=true;$('drawerScrim').hidden=true;$('sideDrawer').classList.remove('closing');$('drawerScrim').classList.remove('closing')}},230)
 }
 function openDrawerDiagnostics(){
-  closeDrawer()
   const body=sheet('同步诊断'),list=el('div','drawerDiagnostics','')
   const rows=[['连接状态',paired?'已连接':'未连接'],['网络状态',navigator.onLine===false?'离线':'在线'],['对话数量',String(sidebarData?.threads?.length||0)],['当前页面',activeView==='home'?'对话列表':activeView==='chat'?'对话':'连接页'],['通知状态',$('pushToggle')?.classList.contains('on')?'已开启':'未开启']]
   for(const [label,value] of rows){const row=el('div','drawerDiagnosticRow','');row.append(el('span','',label),el('b','',value));list.append(row)}
@@ -47,7 +46,8 @@ function drawerGestureStart(e){
     drawerTouch={id:p.identifier,x:p.clientX,y:p.clientY,locked:false,mode:'close'}
     return
   }
-  if(e.target.closest('button,input,textarea,select,a,dialog,[contenteditable],header'))return
+  const thread=e.target.closest('.thread')
+  if(e.target.closest('button,input,textarea,select,a,dialog,[contenteditable],header')&&!thread)return
   drawerTouch={id:p.identifier,x:p.clientX,y:p.clientY,locked:false,mode:'open'}
 }
 function drawerGestureMove(e){
@@ -74,20 +74,20 @@ document.addEventListener('touchend',drawerGestureEnd,{passive:false,capture:tru
 document.addEventListener('touchcancel',()=>{drawerTouch=null},{passive:true,capture:true})
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&drawerOpen){e.preventDefault();closeDrawer()}})
 $('drawerScrim').onclick=closeDrawer
-$('drawerRefresh').onclick=()=>{closeDrawer();if(!paired){resumeConnection();return}refresh(true)}
-$('drawerReconnect').onclick=()=>{closeDrawer();userClosed=false;if(paired){wakePhone();refresh(true)}else resumeConnection()}
+$('drawerRefresh').onclick=()=>{if(!paired){resumeConnection();return}refresh(true)}
+$('drawerReconnect').onclick=()=>{userClosed=false;if(paired){wakePhone();refresh(true)}else resumeConnection()}
 $('drawerNotifications').onclick=()=>{$('pushToggle').click();setTimeout(syncDrawer,80)}
-$('drawerNotificationCheck').onclick=()=>{$('pushCheck').click();closeDrawer()}
-$('drawerAppearance').onclick=()=>{closeDrawer();$('palette').click()}
-$('drawerShare').onclick=()=>{closeDrawer();$('shareHome').click()}
+$('drawerNotificationCheck').onclick=()=>{$('pushCheck').click();syncDrawer()}
+$('drawerAppearance').onclick=()=>{$('palette').click()}
+$('drawerShare').onclick=()=>{$('shareHome').click()}
 $('drawerDiagnostics').onclick=openDrawerDiagnostics
 $('drawerGuide').onclick=()=>{
-  closeDrawer();const body=sheet('使用说明'),list=el('div','drawerDiagnostics','')
+  const body=sheet('使用说明'),list=el('div','drawerDiagnostics','')
   for(const [label,value] of [['打开侧边栏','在对话列表页面向右滑动'],['收起侧边栏','向左滑动，或点外面的遮罩'],['对话操作','长按对话可置顶、归档、删除等'],['任务通知','先添加到主屏幕，再开启任务通知']]){const row=el('div','drawerDiagnosticRow','');row.append(el('span','',label),el('b','',value));list.append(row)}
   body.append(list)
 }
 $('drawerReload').onclick=()=>{closeDrawer();setTimeout(()=>location.reload(),230)}
-$('drawerAbout').onclick=()=>{closeDrawer();const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','手机端 v0.5.9'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
+$('drawerAbout').onclick=()=>{const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','手机端 v0.5.9'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
 function setPalette(choice){
   const name=paintPalette(choice)
   $('palette').setAttribute('aria-label','配色设置，当前为'+paletteNames[name])
