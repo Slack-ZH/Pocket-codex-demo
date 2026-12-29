@@ -251,7 +251,7 @@ async function connect(){
  if(connecting)return;connecting=true;
  try{
  if(parent!==window){
- try{const r=await rpc('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'pocket-codex',version:'0.5.6'},appCapabilities:{}},4500);
+ try{const r=await rpc('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'pocket-codex',version:'0.5.7'},appCapabilities:{}},4500);
  theme(r.hostContext);mode='mcp';post({method:'ui/notifications/initialized',params:{}})}
  catch(e){if(!window.openai?.callTool)throw e}
  }
@@ -262,3 +262,4 @@ async function connect(){
 }
 connect();
 </script></body></html>
+

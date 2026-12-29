@@ -1,4 +1,4 @@
-# Pocket Codex 0.5.6 · 电脑端
+# Pocket Codex 0.5.7 · 电脑端
 
 在 Codex 左侧打开 Pocket Codex。若入口收起，可在「更多 → 自定义边栏」中勾选。无需另开 PocketCodex.exe。
 
@@ -27,3 +27,4 @@
 ## 安装与依赖
 
 本机包适用于 Windows x64、Python 3.14（含 pythonw 和 Tk）和已登录的 Codex CLI。插件自带连接端、网页、依赖库和经校验的 cloudflared.exe，运行时不依赖旧桌面程序、构建工具或外部依赖目录。请保留本地插件市场源目录和已安装插件。配置和配对保存在当前用户的本地应用数据中，未打入插件包。
+

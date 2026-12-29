@@ -629,10 +629,12 @@ class Bridge:
                       'sections':groups}
         receipts=await asyncio.to_thread(published_replies) or {}
         result=[]
+        pinned_ids={tid for s in groups if s['pinned'] for tid in s['ids']}
         for tid,t in rows.items():
             project=t.get('projectId') or roots.get(normal(t['cwd']))
             last,unread,rev=receipts.get(tid,(None,False,None))
             result.append({**self.describe(t),'projectId':project,'target':notice_target(tid),
+              'pinned':tid in pinned_ids,
               'unread':bool(unread or (last and self.phone_unread.get(tid)==last)),
               'published':last,'readVersion':rev})
         return sorted(result,key=lambda x:-x['time'])
@@ -720,6 +722,40 @@ class Bridge:
                 tid=t['id']; self.known[tid]=t; self.owned.add(tid); self.fresh.add(tid)
                 return {**self.describe(t),'items':[],'state':'idle','approval':None,'notice':''}
             if tid not in self.known:raise Friendly('请从最近对话中选择。')
+            if op=='threadAction':
+                action=d.get('action')
+                if action not in ('archive','delete','pin','unpin','rename','moveProject','fork'):
+                    raise Friendly('不支持此对话操作。')
+                if action=='delete':
+                    if d.get('confirm') is not True:raise Friendly('删除对话需要再次确认。')
+                    await self.call('thread/delete',{'threadId':tid})
+                    self.known.pop(tid,None); self.visible.discard(tid); self.parents.pop(tid,None)
+                    self.drafts.pop(tid,None); self.phone_unread.pop(tid,None)
+                elif action=='archive':
+                    await self.call('thread/archive',{'threadId':tid})
+                elif action=='rename':
+                    name=' '.join(str(d.get('name') or '').split())
+                    if not name or len(name)>120:raise Friendly('请输入 1 到 120 个字符的对话名称。')
+                    await self.call('thread/name/set',{'threadId':tid,'name':name})
+                    self.known[tid]['name']=name
+                elif action=='moveProject':
+                    project=d.get('projectId')
+                    if project is not None and not any(p['id']==project for p in self.sidebar.get('projects',[])):
+                        raise Friendly('目标项目不存在，请刷新后重试。')
+                    await self.call('thread/metadata/update',{'threadId':tid,'projectId':project or ''})
+                elif action in ('pin','unpin'):
+                    pinned=next((s for s in self.sidebar.get('sections',[]) if s.get('pinned')),None)
+                    if action=='pin' and not pinned:
+                        created=await self.call('threadSection/create',{'name':'Pinned'})
+                        pinned=created.get('section') or created
+                    await self.call('thread/section/move',{'threadId':tid,'sectionId':pinned['id'] if action=='pin' and pinned else None})
+                elif action=='fork':
+                    forked=(await self.call('thread/fork',{'threadId':tid,'excludeTurns':True})).get('thread')
+                    if not forked or not forked.get('id'):raise Friendly('分叉对话失败，请在电脑端重试。')
+                    self.known[forked['id']]=forked
+                threads=await self.listing()
+                return {'ok':True,'action':action,'threadId':tid,'forkedId':forked.get('id') if action=='fork' and forked else None,
+                        'threads':threads,**self.sidebar}
             if op=='read':return dict(await self.snapshot(tid),draft=self.draft(tid))
             if op=='draft':return self.draft(tid,d.get('text'),d.get('rev'))
             if op=='draftOff':

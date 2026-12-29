@@ -2,9 +2,9 @@
 
 在手机上查看和继续 Windows 电脑里的 Codex 对话。电脑负责执行任务，手机可以发消息、传文件、同步草稿，并处理插件收到的审批。
 
-**[下载 Windows x64 整合包](https://github.com/Slack-ZH/Pocket-codex-demo/releases/download/v0.5.6/PocketCodex-0.5.6-Windows-x64.zip)**　·　[校验文件](https://github.com/Slack-ZH/Pocket-codex-demo/releases/download/v0.5.6/SHA256SUMS.txt)　·　[详细部署与排查](docs/部署指南.md)
+**[下载 Windows x64 整合包](https://github.com/Slack-ZH/Pocket-codex-demo/releases/download/v0.5.7/PocketCodex-0.5.7-Windows-x64.zip)**　·　[校验文件](https://github.com/Slack-ZH/Pocket-codex-demo/releases/download/v0.5.7/SHA256SUMS.txt)　·　[详细部署与排查](docs/部署指南.md)
 
-**0.5.6 更新**　手机按桌面的置顶和项目排列对话，右侧蓝点标记未读回复，任务执行时显示已用时间。切回应用后会自动检查连接，同步期间可以先点选对话。使用固定网址的用户请同时升级电脑插件和手机网页。
+**0.5.7 更新**　手机按桌面的置顶和项目排列对话，右侧蓝点标记未读回复，任务执行时显示已用时间。切回应用后会自动检查连接，同步期间可以先点选对话。使用固定网址的用户请同时升级电脑插件和手机网页。
 
 **通知预览**　默认只提醒任务状态。需要显示对话名和回复开头时，在已订阅的手机上点「开启回复预览」。预览可能出现在锁屏上，可随时关闭。点带预览的通知可打开对应对话。
 
@@ -45,7 +45,7 @@ codex plugin add pocket-codex@pocket-codex-local
 codex plugin list --marketplace pocket-codex-local
 ```
 
-第一条末尾的点代表当前目录。列表中应能看到 `pocket-codex`、`0.5.6` 和 `installed, enabled`。保留解压目录，保存工作后完全退出并重新打开 Codex。在左侧栏找到 **Pocket Codex**，入口隐藏时可到「更多 → 自定义边栏」勾选。
+第一条末尾的点代表当前目录。列表中应能看到 `pocket-codex`、`0.5.7` 和 `installed, enabled`。保留解压目录，保存工作后完全退出并重新打开 Codex。在左侧栏找到 **Pocket Codex**，入口隐藏时可到「更多 → 自定义边栏」勾选。
 
 <details>
 <summary>可选方式 · 双击安装</summary>
@@ -89,7 +89,7 @@ codex plugin list --marketplace pocket-codex-local
 | 现象 | 先检查 |
 | --- | --- |
 | 找不到市场清单 | 确认下载了 Releases 里的整合包，且终端与 `install.cmd` 在同一层 |
-| 更新后侧栏空白或提示「未知的 UI 资源 URI」 | 核对已启用 0.5.6，保存工作后完全退出并重开 Codex，再点左侧的 Pocket Codex。无需清除手机配对或重建 Gist |
+| 更新后侧栏空白或提示「未知的 UI 资源 URI」 | 核对已启用 0.5.7，保存工作后完全退出并重开 Codex，再点左侧的 Pocket Codex。无需清除手机配对或重建 Gist |
 | 电脑没有插件入口 | 用 `codex plugin list --marketplace pocket-codex-local` 核对安装状态，再重启桌面端并检查侧栏 |
 | 远程通道一直未就绪 | 检查电脑网络、隧道程序是否被隔离、手机能否访问临时网址。Quick Tunnel 适合测试，可能临时中断 |
 | 固定页面 404 或反复要求扫码 | 核对 Pages 发布目录、网址大小写、Gist ID、令牌有效期和浏览器存储。先别清除网站数据 |
@@ -123,3 +123,4 @@ codex plugin marketplace remove pocket-codex-local
 更多故障说明见[中文排查指南](docs/POCKET-CODEX-TROUBLESHOOTING.zh-CN.md)。
 
 项目源码采用 [MIT 许可证](LICENSE)。整合包内的第三方组件保留各自的许可证。
+

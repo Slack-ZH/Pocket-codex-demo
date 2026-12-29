@@ -1,6 +1,6 @@
 {
   "name": "pocket-codex",
-  "version": "0.5.6",
+  "version": "0.5.7",
   "description": "Manage the Pocket Codex phone connection, pairing and notifications from the desktop.",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
@@ -22,3 +22,4 @@
     ]
   }
 }
+

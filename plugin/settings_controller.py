@@ -330,7 +330,7 @@ class Controller:
                     **{**self.options,"enabled":enabled},temporary=self.temporary,
                     configured=bool(self.cfg),has_config=self.store.file.exists() or self.store.device.exists(),
                     startup=startup.status(),editing=bool(self.editor),editor_note=self.editor_note,
-                    plugin_version="0.5.6",revision=self.revision,phase=phase,problem=error,
+                    plugin_version="0.5.7",revision=self.revision,phase=phase,problem=error,
                     retrying=retrying,retry_count=self.retry_count,retry_at=self.retry_at,
                     connected=bool(h and h.bridge.alive),shared_app_server=bool(active and h.bridge.shared),
                     relay_ready=ready, mobile_clients=len(slots),surfaces=slots,
@@ -512,3 +512,4 @@ class Controller:
                     return await self.dispatch(self.host,name,args)
                 await asyncio.sleep(.15)
             raise Friendly("连接电脑超时，请刷新。")
+
