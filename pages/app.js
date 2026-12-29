@@ -42,7 +42,7 @@ function drawerGestureStart(e){
   if(activeView!=='home'||$('sheet').open||e.touches.length!==1)return
   const p=e.touches[0]
   if(drawerOpen){
-    if(!e.target.closest('#sideDrawer')||e.target.closest('button,input,textarea,select,a,dialog,[contenteditable]'))return
+    if(!e.target.closest('#sideDrawer,#drawerScrim'))return
     drawerTouch={id:p.identifier,x:p.clientX,y:p.clientY,locked:false,mode:'close'}
     return
   }
