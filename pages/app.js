@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id), encoder=new TextEncoder(),decoder=new TextDecoder()
 let paired=false, ws=null, current='', activeView='gate', snapshot=null, busy=false, reading=false, retryTimer, delay=1200,toastTimer, lastHash='', userClosed=false, tick=0
 const paletteNames={white:'云白',blue:'蓝白',green:'原版墨绿'}
-let drawerOpen=false,drawerTimer=0,drawerTouch=null,lastListSync=0,multiDevice=false,companion=false
+let drawerOpen=false,drawerTimer=0,drawerTouch=null,lastListSync=0,multiDevice=false,companion=false,previewEnabled=false
 function syncDrawer(){
   const dot=$('drawerDot'),state=$('drawerStatus'),detail=$('drawerSyncText')
   if(!dot||!state||!detail)return
@@ -16,6 +16,9 @@ function syncDrawer(){
   $('drawerDevices').hidden=!isPages
   $('drawerDeviceHint').textContent=companion?'已关联':'添加平板'
   $('drawerNotifications').hidden=companion
+  $('drawerPreview').hidden=companion||!paired||!isPages||!pushAvailable||!$('pushToggle').classList.contains('on')
+  $('drawerPreview').setAttribute('aria-pressed',String(previewEnabled))
+  $('previewState').textContent=previewEnabled?'已开启':'已关闭'
   $('drawerNotificationCheck').hidden=$('pushCheck')?.hidden!==false
   $('drawerNotifications').disabled=$('pushToggle').hidden||$('pushToggle').disabled
 }
@@ -167,7 +170,7 @@ $('drawerGuide').onclick=()=>{
   body.append(list)
 }
 $('drawerReload').onclick=()=>{closeDrawer();setTimeout(()=>location.reload(),230)}
-$('drawerAbout').onclick=()=>{const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','网页版 71'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
+$('drawerAbout').onclick=()=>{const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','网页版 72'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
 function setPalette(choice){
   savedPalette=choice
   const name=paintPalette(choice)
@@ -1965,8 +1968,9 @@ async function verifyPhoneSubscription(session){
       throw Error('订阅密钥已变化，请关闭任务通知后重新开启。')
     if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes(key)})
     if(!enabled())return
-    await ask({op:'pushOn',subscription:sub.toJSON()})
+    const result=await ask({op:'pushOn',subscription:sub.toJSON()})
     if(!enabled())return
+    previewEnabled=result.preview===true;syncDrawer()
     phonePush.registered=!!sub
     $('pushToggle').lastElementChild.textContent='任务通知已开启'
     if(typeof reg.getNotifications==='function'){
@@ -2184,6 +2188,22 @@ async function prepare(){
   await connect()
 }
 
+$('drawerPreview').onclick=async()=>{
+  const button=$('drawerPreview'),session=ws,enable=!previewEnabled
+  if(button.disabled||button.hidden||!paired||companion||!isPages||!pushAvailable)return
+  if(enable&&!confirm('开启后，手机锁屏可能显示对话名和回复开头。确定开启吗？'))return
+  button.disabled=true
+  try{
+    const sub=await (await latestWorker()).pushManager.getSubscription()
+    if(!sub||session!==ws||!paired)throw Error('请在已订阅的主设备上操作。')
+    const result=await ask({op:'pushPreview',enabled:enable,subscription:sub.toJSON()})
+    if(session!==ws||!paired)return
+    if(result?.preview!==enable)throw Error('电脑端未确认设置，请稍后重试。')
+    previewEnabled=enable
+    toast(enable?'已开启回复预览。':'已关闭回复预览。')
+  }catch(e){toast(e.message||'未能更改回复预览。')}
+  finally{button.disabled=false;syncDrawer()}
+}
 $('pushCheck').onclick=async()=>{
   const button=$('pushCheck'),session=ws
   if(!paired||!isPages||!$('pushToggle').classList.contains('on'))return
@@ -2206,7 +2226,7 @@ $('pushToggle').onclick=async()=>{
   btn.disabled=true;syncDrawer()
   try{
     if(btn.classList.contains('on')){
-      await ask({op:'pushOff'})
+      await ask({op:'pushOff'});previewEnabled=false
       phonePush={registered:false,worker:false};$('replyBanner').hidden=true
       btn.classList.remove('on');btn.lastElementChild.textContent='开启任务通知'
       $('pushCheck').hidden=true
@@ -2224,11 +2244,12 @@ $('pushToggle').onclick=async()=>{
       await sub.unsubscribe();sub=null
     }
     if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes(key)})
-    await ask({op:'pushOn',subscription:sub.toJSON()})
+    const result=await ask({op:'pushOn',subscription:sub.toJSON()})
+    previewEnabled=result.preview===true
     phonePush={registered:true,worker:!!reg.active}
     btn.classList.add('on');btn.lastElementChild.textContent='任务通知已开启'
     $('pushCheck').hidden=false
-    toast('通知将显示任务名和回复预览。可在系统通知设置中隐藏锁屏预览。')
+    toast(previewEnabled?'已开启任务通知和回复预览。':'已开启任务通知。可在侧边栏开启回复预览。')
   }catch(e){toast(e.name==='Error'?e.message:'订阅失败，请检查浏览器通知权限和网络。')}
   finally{btn.disabled=false;syncDrawer()}
 }
@@ -2393,7 +2414,7 @@ async function connect(){
         }
         $('joinHome').hidden=true
         $('changeDevice').hidden=true
-        multiDevice=!!info.multiDevice;companion=!!info.deviceId
+        multiDevice=!!info.multiDevice;companion=!!info.deviceId;previewEnabled=!!info.preview
         canShare=isPages&&!!info.handoff;hasInbox=!!info.approvalInbox
         $('shareHome').hidden=!canShare||homeSlot
         if(socket!==ws||socket.readyState!==1)return

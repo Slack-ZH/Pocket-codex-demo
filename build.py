@@ -49,7 +49,7 @@ def build():
                 raise SystemExit(f'Web copies differ: {f}')
             copy(ROOT/f, folder/'GitHub-Pages'/f)
             copy(ROOT/f, rt/'pages'/f)
-        for f in ('README.md', 'LICENSE', 'install.cmd', 'install.py', 'docs/部署指南.md',
+        for f in ('README.md', 'LICENSE', 'install.cmd', 'install.py', 'fixed.py', 'docs/部署指南.md',
                   'docs/POCKET-CODEX-TROUBLESHOOTING.zh-CN.md',
                   'docs/images/recent.png', 'docs/images/conversation.png'):
             copy(ROOT/f, folder/f)

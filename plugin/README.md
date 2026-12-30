@@ -1,4 +1,4 @@
-# Pocket Codex 0.5.7 · 电脑端
+# Pocket Codex 0.5.8 · 电脑端
 
 在 Codex 左侧打开 Pocket Codex。若入口收起，可在「更多 → 自定义边栏」中勾选。无需另开 PocketCodex.exe。
 

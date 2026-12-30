@@ -108,7 +108,7 @@ async def main():
             try:
                 method = request.get("method")
                 if method == "initialize":
-                    output = {"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":False},"resources":{"subscribe":False,"listChanged":False}},"serverInfo":{"name":"pocket-codex","version":"0.5.7"}}
+                    output = {"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":False},"resources":{"subscribe":False,"listChanged":False}},"serverInfo":{"name":"pocket-codex","version":"0.5.8"}}
                 elif method == "ping": output = {}
                 elif method == "prompts/list": output = {"prompts":[]}
                 elif method == "tools/list": mark("tools/list"); output = {"tools":TOOLS}

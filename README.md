@@ -2,11 +2,37 @@
 
 在手机上查看和继续 Windows 电脑里的 Codex 对话。电脑负责执行任务，手机可以发消息、传文件、同步草稿，并处理插件收到的审批。
 
-**[下载 Windows x64 整合包](https://github.com/Slack-ZH/Pocket-codex-demo/releases/download/v0.5.7/PocketCodex-0.5.7-Windows-x64.zip)**　·　[校验文件](https://github.com/Slack-ZH/Pocket-codex-demo/releases/download/v0.5.7/SHA256SUMS.txt)　·　[详细部署与排查](docs/部署指南.md)
+**[下载 Windows x64 整合包](https://github.com/Slack-ZH/Pocket-codex-demo/releases/download/v0.5.8/PocketCodex-0.5.8-Windows-x64.zip)**　·　[校验文件](https://github.com/Slack-ZH/Pocket-codex-demo/releases/download/v0.5.8/SHA256SUMS.txt)　·　[详细部署与排查](docs/部署指南.md)
 
-**0.5.7 更新**　手机按桌面的置顶和项目排列对话，右侧蓝点标记未读回复，任务执行时显示已用时间。切回应用后会自动检查连接，同步期间可以先点选对话。使用固定网址的用户请同时升级电脑插件和手机网页。
+## 让 AI 帮你安装
 
-**通知预览**　默认只提醒任务状态。需要显示对话名和回复开头时，在已订阅的手机上点「开启回复预览」。预览可能出现在锁屏上，可随时关闭。点带预览的通知可打开对应对话。
+把下面这句话发给能操作你 Windows 电脑的 Codex。
+
+> 帮我安装 https://github.com/Slack-ZH/Pocket-codex-demo ，按仓库 AGENTS.md 检查环境、校验整合包、安装插件并运行健康检查。我先用单次扫码。已有配对和其他插件请保留。
+
+长期使用可补一句「请帮我在自己的 GitHub 账号下部署固定网址」。这会公开七个静态网页文件，创建专用的 Secret Gist。账号授权、仅有 gist 权限的经典令牌和手机扫码由本人在本机完成，不要发到聊天里。
+
+### 从源码目录运行
+
+用 PowerShell 打开仓库根目录。脚本从官方 Release 下载锁定版本，对照仓库内的 SHA-256 清单，目标为当前用户的 %LOCALAPPDATA%\Programs\PocketCodex。下面各行按需选用。
+
+~~~powershell
+# 默认安装，按需用 WinGet 补齐 Python 3.14 x64 和 Codex CLI
+.\setup.ps1 -InstallPrerequisites
+# 需要长期访问时，先确认 gh auth status 显示的是自己的账号
+.\setup.ps1 -InstallPrerequisites -Fixed -SiteName pocket-codex-home
+# 检查已安装版本和文件，长期模式加 -Fixed 核对网页
+.\setup.ps1 -Health
+~~~
+
+- 已备好依赖可省略 -InstallPrerequisites。只做环境预检用 .\setup.ps1 -CheckOnly。下载较慢时，用 -Package 指定官方 ZIP，仍会核对摘要。
+- 固定模式使用 GitHub CLI。首次登录运行 gh auth login --hostname github.com --web，核对当前账号后重试。先创建个人公开网页，再通过本机弹窗验证专用令牌并创建 Secret Gist。已有配置只检查，不迁移或覆盖。Pages 尚在构建时可稍后重试。
+- 安装后保存工作并重启 Codex。打开 Pocket Codex，选「仅本次扫码」或开启固定连接并「显示配对码」。首次扫码后打开一条测试对话，确认手机与电脑显示同一条消息。静态检查不会代替真机验证。
+- 旧版市场路径不同会安全停止，参照下方「升级与卸载」。直接下载整合包也可按第 2 节安装。包内有独立的 fixed.py，安装后从解压目录运行 python -I -B -X utf8 fixed.py --create pocket-codex-home。
+
+**0.5.8 更新**　新版整合包同步网页 72，支持平板关联、手机答题、文件预览与保存、长按对话菜单和侧边栏回复预览开关。
+
+**通知预览**　默认只提醒任务状态。需要显示对话名和回复开头时，在已订阅的手机上在侧边栏点「回复预览」。预览可能出现在锁屏上，可随时关闭。点带预览的通知可打开对应对话。
 
 ## 1. 部署前准备
 
@@ -45,7 +71,7 @@ codex plugin add pocket-codex@pocket-codex-local
 codex plugin list --marketplace pocket-codex-local
 ```
 
-第一条末尾的点代表当前目录。列表中应能看到 `pocket-codex`、`0.5.7` 和 `installed, enabled`。保留解压目录，保存工作后完全退出并重新打开 Codex。在左侧栏找到 **Pocket Codex**，入口隐藏时可到「更多 → 自定义边栏」勾选。
+第一条末尾的点代表当前目录。列表中应能看到 `pocket-codex`、`0.5.8` 和 `installed, enabled`。保留解压目录，保存工作后完全退出并重新打开 Codex。在左侧栏找到 **Pocket Codex**，入口隐藏时可到「更多 → 自定义边栏」勾选。
 
 <details>
 <summary>可选方式 · 双击安装</summary>
@@ -82,14 +108,20 @@ codex plugin list --marketplace pocket-codex-local
 
 网页文件共七个，分别是 `index.html`、`app.js`、`palette.js`、`style.css`、`manifest.webmanifest`、`notify.js` 和 `.nojekyll`。不要把整个安装包、令牌或电脑配置传到网页仓库。
 
+**添加平板**　更新电脑插件和固定网页后，在已配对手机的对话列表右滑，进入「设备管理」→「添加平板或其他设备」。用平板相机扫码，在系统浏览器点「连接此设备」，也可以在同一 Pages 首页粘贴连接码。二维码仅可使用一次，2 分钟内有效，请勿分享。最多可关联 4 台设备，均可读写同一组对话并处理审批，配对期限沿用主设备。只有主设备能管理设备与推送。在「设备管理」点「移除」可单独撤销，电脑端撤销配对会同时移除全部设备。
+
 **验证重连**　手机收藏不含 `#` 的 Pages 首页。在电脑点「重新连接」，等待就绪后，用原浏览器重新打开收藏的网址。有效配对可沿用 30 天。iPhone 主屏幕连接、通知和换机步骤见[详细指南](docs/部署指南.md)。
+
+**在手机上回答问题**　电脑插件和手机网页都更新后，打开原对话，在输入框上方的「等待你回答」卡片中点选答案。允许补充时也可直接输入文字。多题可以前后切换，最后点「提交回答」。收起卡片只隐藏选项，不会提交。本轮正常结束后，未回答的卡片仍会保留，点「发送到原对话」即可继续。电脑端已回答或原对话开始新一轮后，旧卡片会在刷新时收起。
+
+当任务由独立的桌面进程运行时，卡片会显示「排队发送」。只有点这个按钮才会将回答加入原对话队列。排队的回答可能等到当前轮结束才被读取，如果电脑必须等你回答才能继续，请直接在电脑上选择。命令和文件修改审批仍使用独立的审批界面。
 
 ## 5. 常见问题
 
 | 现象 | 先检查 |
 | --- | --- |
 | 找不到市场清单 | 确认下载了 Releases 里的整合包，且终端与 `install.cmd` 在同一层 |
-| 更新后侧栏空白或提示「未知的 UI 资源 URI」 | 核对已启用 0.5.7，保存工作后完全退出并重开 Codex，再点左侧的 Pocket Codex。无需清除手机配对或重建 Gist |
+| 更新后侧栏空白或提示「未知的 UI 资源 URI」 | 核对已启用 0.5.8，保存工作后完全退出并重开 Codex，再点左侧的 Pocket Codex。无需清除手机配对或重建 Gist |
 | 电脑没有插件入口 | 用 `codex plugin list --marketplace pocket-codex-local` 核对安装状态，再重启桌面端并检查侧栏 |
 | 远程通道一直未就绪 | 检查电脑网络、隧道程序是否被隔离、手机能否访问临时网址。Quick Tunnel 适合测试，可能临时中断 |
 | 固定页面 404 或反复要求扫码 | 核对 Pages 发布目录、网址大小写、Gist ID、令牌有效期和浏览器存储。先别清除网站数据 |

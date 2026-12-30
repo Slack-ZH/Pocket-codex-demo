@@ -47,7 +47,7 @@ def serve(route):
     name=urlsplit(route.request.url).path.split('/')[-1]
     path=web/(name or 'index.html')
     if path.name=='app.js':
-        return route.fulfill(body=path.read_text(encoding='utf8').split('prepare().catch(')[0]+fixture,content_type='application/javascript')
+        return route.fulfill(body=path.read_text(encoding='utf8').rsplit('\nstartConnection()',1)[0]+fixture,content_type='application/javascript')
     if path.is_file():return route.fulfill(path=path)
     route.abort()
 

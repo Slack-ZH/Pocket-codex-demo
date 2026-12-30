@@ -37,7 +37,7 @@ def run(browser,w,h,style):
     errors=[]
     page.on('pageerror',lambda e:errors.append(str(e)))
     page.route('**/*',serve)
-    page.goto('https://localhost/index.html')
+    page.goto('https://fixture.github.io/index.html' if w==390 else 'https://localhost/index.html')
     row=page.locator('[data-id="test0"] .threadName')
     row.wait_for()
     page.wait_for_timeout(290)
@@ -100,6 +100,30 @@ def run(browser,w,h,style):
     touch('End')
     page.wait_for_timeout(275)
     assert page.evaluate("drawerOpen&&activeView==='home'") and not sheet.is_visible()
+    preview=page.locator('#drawerPreview')
+    assert preview.is_hidden()
+    if w==390:
+        page.evaluate("""() => {
+            pushAvailable=true; $('pushToggle').classList.add('on')
+            latestWorker=async()=>({pushManager:{getSubscription:async()=>({toJSON:()=>({mock:true})})}})
+            const original=ask; window.previewOps=[]
+            ask=async m=>{if(m.op!=='pushPreview')return original(m)
+                previewOps.push(m);return {preview:m.enabled}}
+            syncDrawer()
+        }""")
+        assert preview.get_attribute('aria-pressed')=='false'
+        page.once('dialog',lambda d:d.dismiss())
+        preview.tap()
+        assert page.evaluate('previewOps.length===0')
+        page.once('dialog',lambda d:d.accept())
+        preview.tap()
+        page.wait_for_selector('#drawerPreview[aria-pressed="true"]')
+        preview.tap()
+        page.wait_for_selector('#drawerPreview[aria-pressed="false"]')
+        assert page.evaluate('previewOps.length===2&&previewOps[0].enabled&&!previewOps[1].enabled&&previewOps.every(m=>m.subscription.mock)')
+        page.evaluate("companion=true;syncDrawer()")
+        assert preview.is_hidden()
+        page.evaluate("companion=false;$('pushToggle').classList.remove('on');syncDrawer()")
     page.locator('#drawerAppearance').tap()
     assert sheet.is_visible()
     page.touchscreen.tap(w-3,5)

@@ -320,7 +320,7 @@ class Controller:
         error = ("" if self.temporary else self.problem) or ((h.ui.error or h.ui.failure or "") if h and enabled else "")
         phase = ("unconfigured" if not self.cfg and not self.temporary else "paused" if not enabled else
                  "retrying" if retrying else "error" if error or not live else "ready" if ready else "starting")
-        slots = [key for key,ws in h.slots.items() if ws in h.clients and not ws.closed] if live else []
+        slots = [("tablet" if key.startswith("device:") else key) for key,ws in h.slots.items() if ws in h.clients and not ws.closed] if live else []
         active=bool(live and h.bridge.alive)
         watched=bool(active and h.bridge.shared and h.bridge.shared_watch)
         mode=('offline' if not active else 'watching' if watched else
@@ -330,10 +330,10 @@ class Controller:
                     **{**self.options,"enabled":enabled},temporary=self.temporary,
                     configured=bool(self.cfg),has_config=self.store.file.exists() or self.store.device.exists(),
                     startup=startup.status(),editing=bool(self.editor),editor_note=self.editor_note,
-                    plugin_version="0.5.7",revision=self.revision,phase=phase,problem=error,
+                    plugin_version="0.5.8",revision=self.revision,phase=phase,problem=error,
                     retrying=retrying,retry_count=self.retry_count,retry_at=self.retry_at,
                     connected=bool(h and h.bridge.alive),shared_app_server=bool(active and h.bridge.shared),
-                    relay_ready=ready, mobile_clients=len(slots),surfaces=slots,
+                    relay_ready=ready, mobile_clients=len(slots),surfaces=slots,multi_device=bool(live and h.cfg and hasattr(h,"manage_devices")),
                     paired=paired, expires_at=pair.until if paired else None,
                     push_error=bool(live and getattr(h.push,'last_error',False)),
                     notify_monitor=getattr(h,'monitor_tick',None) if live else None,

@@ -5,7 +5,7 @@ from unittest.mock import Mock,AsyncMock
 from playwright.sync_api import sync_playwright
 
 root=Path(__file__).resolve().parents[1]
-p=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else root/'dist/PocketCodex-0.5.7-Windows-x64/pocket-codex'
+p=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else root/'dist/PocketCodex-0.5.8-Windows-x64/pocket-codex'
 sys.path.insert(0,str(p))
 import server
 from relay import Events
@@ -98,7 +98,7 @@ def check_package():
     req.extend(('resources/read', {'uri':u}) for u in cached + ['ui://pocket-codex/../server.py', 'ui://pocket-codex/settings-v99.html', None])
     raw=''.join(json.dumps(dict(jsonrpc='2.0',id=i,method=m,params=a))+'\n' for i,(m,a) in enumerate(req))
     r=[json.loads(line) for line in subprocess.check_output([cfg['command'],*cfg['args']],input=raw,cwd=p,text=True,encoding='utf8',env=env,timeout=15).splitlines()]
-    assert r[0]['result']['serverInfo']['version']=='0.5.7'
+    assert r[0]['result']['serverInfo']['version']=='0.5.8'
     tools={t['name']:t for t in r[1]['result']['tools']}
     assert len(tools)==12 and tools['pocket_settings']['_meta']['ui']['visibility']==['app']
     assert tools['pocket_pair_qr']['_meta']['ui']['visibility']==['app']

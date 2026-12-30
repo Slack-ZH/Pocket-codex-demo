@@ -14,6 +14,7 @@ from locator import advertise, Store, settings
 
 HASH='6957105acaf646bd45a85f651057bde93738a7124dc41d6324f8abfe530a7264'
 HEALTH_INTERVAL = 15.0
+DNS_STARTUP_GRACE = 720.0
 HEALTH_TIMEOUT = 4.0
 HEALTH_FAIL_THRESHOLD = 3
 
@@ -54,7 +55,7 @@ class Host:
         self.push=Push(self.store.device.with_name('notifications-v3.bin'))
         self.bridge.on_finish=self.notify
         self.bridge.on_approval=lambda:self.notify('approval')
-        self.slots={};self.handoff=None
+        self.slots={};self.handoff=None;self.invite=None
         self.watcher=None
         if cfg and self.pair.valid() and self.pair.origin!=cfg.binding:
             self.pair.revoke()
@@ -67,6 +68,10 @@ class Host:
         self.tunnel_reason='unknown'
         self.metrics_port=0;self.healthy=True;self.health_failures=0;self.tunnel_stale=False
         self.published_url=''
+        self.route_failures=0
+        self.next_route_check=0
+        self.awaiting_route=False
+        self.missing_since=None
     def issue_handoff(self):
         if not self.cfg or not self.pair.valid() or self.key!=self.pair.key or not self.ready:
             raise Friendly('请先在 Safari 连上已配对的固定网址。')
@@ -75,6 +80,59 @@ class Host:
         secret=secrets.token_bytes(32)
         self.handoff=(secret,time.monotonic()+120)
         return {'code':'PC34.'+host[1]+'.'+b64(secret)}
+
+    def device_list(self):
+        rows=[]
+        for did,(_,added) in self.pair.devices.items():
+            peer=self.slots.get('device:'+did)
+            rows.append(dict(id=did,added=added,online=peer in self.clients and not peer.closed))
+        return dict(devices=rows,limit=self.pair.MAX_DEVICES)
+
+    async def manage_devices(self,data):
+        if not self.cfg or not self.pair.valid() or self.key!=self.pair.key:
+            raise Friendly('请先使用固定网址配对。')
+        op=data['op']
+        if op=='deviceInvite':
+            if len(self.pair.devices)>=self.pair.MAX_DEVICES:raise Friendly('请先移除一台旧设备。')
+            host=re.fullmatch(r'https://([a-z0-9-]{1,63})\.trycloudflare\.com',self.url)
+            if not host or not self.ready:raise Friendly('请稍后再试。')
+            secret=secrets.token_bytes(32)
+            code='PC35.'+host[1]+'.'+b64(secret)
+            qr=qrcode.QRCode(border=4)
+            qr.add_data(self.cfg.pages+'?v=72#device='+code)
+            matrix=[''.join('1' if bit else '0' for bit in row) for row in qr.get_matrix()]
+            self.invite=(secret,time.monotonic()+120)
+            return dict(code=code,matrix=matrix)
+        if op=='deviceRemove':
+            did=data.get('id')
+            if did not in self.pair.devices:raise Friendly('这台设备已移除。')
+            self.pair.set_devices({k:v for k,v in self.pair.devices.items() if k!=did})
+            peer=self.slots.pop('device:'+did,None)
+            if peer:
+                self.clients.discard(peer)
+                await peer.close(code=4001,message=b'revoked')
+        return self.device_list()
+
+    def join_key(self,challenge,payload):
+        # Identity comes exclusively from the key that authenticated this hello.
+        for kind,ticket in [('home',self.handoff),('invite',self.invite)]:
+            if not ticket or time.monotonic()>=ticket[1]:continue
+            try:data=unpack(ticket[0],challenge,'in',0,payload)
+            except InvalidTag:continue
+            if (not isinstance(data,dict) or data.get('op')!='hello' or data.get('join')!=self.cfg.pages
+                    or bool(data.get('attach'))!=(kind=='invite')):raise ValueError
+            if kind=='home':
+                self.handoff=None
+                return data,ticket[0],'',b64(self.key)
+            self.invite=None
+            did=secrets.token_hex(8);secret=secrets.token_bytes(32)
+            self.pair.set_devices({**self.pair.devices,did:(secret,int(time.time()))})
+            return data,ticket[0],did,b64(secret)
+        for did,(secret,_) in self.pair.devices.items():
+            try:data=unpack(secret,challenge,'in',0,payload)
+            except InvalidTag:continue
+            return data,secret,did,None
+        raise ValueError
 
     def notify(self,status):
         if self.cfg and self.pair.valid() and self.pair.key==self.key:
@@ -98,7 +156,7 @@ class Host:
             self.renew.set()
         else:self.display()
     async def revoke(self):
-        self.handoff=None
+        self.handoff=self.invite=None
         if self.cfg:self.pair.revoke()
         self.push.reset()
         if hasattr(self.bridge,'files'):
@@ -125,26 +183,21 @@ class Host:
             await ws.prepare(req)
             if origin!=(self.cfg.origin if self.cfg else self.url):return ws
             epoch=self.key;key=epoch;challenge=b64(secrets.token_bytes(24));await ws.send_str(challenge)
-            i=0; out=0
+            i=0; out=0;device_id='';issued=None
             while not ws.closed and epoch==self.key:
                 msg=await ws.receive(timeout=10 if i==0 else 150)
                 if self.stop.is_set() or msg.type!=WSMsgType.BINARY:break
-                via_code=False
                 try:data=unpack(key,challenge,'in',i,msg.data)
                 except InvalidTag:
-                    ticket=self.handoff
-                    if i or not self.cfg or not self.pair.valid() or not ticket or time.monotonic()>=ticket[1]:break
-                    data=unpack(ticket[0],challenge,'in',0,msg.data)
-                    if not isinstance(data,dict) or data.get('op')!='hello' or data.get('join')!=self.cfg.pages or epoch!=self.key:break
-                    self.handoff=None
-                    key=ticket[0];via_code=True
+                    if i or not self.cfg or not self.pair.valid() or epoch!=self.key:break
+                    data,key,device_id,issued=self.join_key(challenge,msg.data)
                 i+=1
                 if not isinstance(data,dict) or epoch!=self.key:break
                 if self.cfg and self.pair.until and not self.pair.valid():
                     await ws.close(code=4001);break
                 if i==1:
                     if data.get('op')!='hello':break
-                    issued=b64(self.key) if via_code else None
+                    via_code=issued is not None
                     if data.get('join') and not via_code:break
                     if self.cfg and not self.pair.valid():
                         if self.published!=epoch:break
@@ -154,8 +207,9 @@ class Host:
                             await ws.close(code=4004);break
                         self.key=epoch=fresh
                         issued=b64(fresh);self.announce()
-                    # One foreground connection per surface. Both share the same binding.
+                    # A new tab replaces only its own device, never another device.
                     slot='home' if self.cfg and (via_code or data.get('surface')=='home') else 'browser'
+                    if device_id:slot='device:'+device_id
                     previous=self.slots.get(slot)
                     self.slots[slot]=ws
                     if previous and previous is not ws:
@@ -164,10 +218,22 @@ class Host:
                     self.clients.add(ws);self.ui.put(('state','手机已连接'))
                     if self.cfg:self.push.load(hashlib.sha256(self.key).hexdigest())
                     result={'ok':True,'features':32,'draftAuto':True,'approvalInbox':True,'handoff':bool(self.cfg),'joinGist':self.cfg.gid if via_code else None,'push':bool(self.cfg),'subscribed':bool(self.push.sub),'preview':bool(self.push.preview),'pushError':self.push.last_error,'until':self.pair.until if self.cfg else 0,'issued':issued,'discovery':bool(self.cfg)}
+                    result.update(multiDevice=bool(self.cfg),deviceId=device_id)
+                    if device_id:
+                        result.update(handoff=False,push=False,subscribed=False,preview=False,pushError=False)
+                        if via_code:
+                            result['discoveryKey']=b64(hashlib.sha256(b'pocket/gist/key/3/'+self.key).digest())
                 else:
-                    if ws not in self.clients:break
+                    if ws not in self.clients or (device_id and device_id not in self.pair.devices):break
                     try:
-                        if data.get('op')=='handoff':
+                        op=data.get('op')
+                        if device_id:
+                            if op=='handoff' or str(op).startswith(('push','device')):
+                                raise Friendly('请在主设备上管理配对和通知。')
+                            if op=='approvals':data={'op':'approvals','seq':data.get('seq')}
+                        if op in ('devices','deviceInvite','deviceRemove'):
+                            result=await self.manage_devices(data)
+                        elif op=='handoff':
                             result=self.issue_handoff()
                         elif data.get('op') in ('pushKey','pushOn','pushOff','pushPreview'):
                             if not self.cfg or not self.pair.valid():raise Friendly('任务通知需要持久配对。')
@@ -177,7 +243,7 @@ class Host:
                         else:result={'ok':True} if data.get('op')=='ping' else await self.bridge.handle(data)
                     except Friendly as e:result={'error':str(e)}
                     except Exception:result={'error':'操作未完成，请刷新确认，或在电脑端重启程序。'}
-                if epoch!=self.key or ws.closed:break
+                if epoch!=self.key or ws.closed or ws not in self.clients:break
                 await ws.send_bytes(packet(key,challenge,'out',out,{'seq':data.get('seq'),'result':result}));out+=1
         except Exception:pass
         finally:
@@ -204,9 +270,77 @@ class Host:
                 self.healthy=True
                 self.health_failures=0
                 if not was_ready or self.published!=self.key or self.published_url!=self.url:
-                    self.announce()
+                    # Registration alone does not create a working public DNS record.
+                    # Keep the last published address while a new name propagates.
+                    if not self.cfg or await self.route_usable():
+                        self.awaiting_route=False
+                        self.announce()
+                    else:self.awaiting_route=True
             elif b'Retrying connection' in line or b'Unregistered tunnel connection' in line:
                 self.ui.put(('state','正在重连外网…'))
+    async def public_route(self):
+        """Return False only for a confirmed provider failure, never a local timeout."""
+        match=re.fullmatch(r'https://([a-z0-9-]{1,63}\.trycloudflare\.com)',self.url)
+        if not match or not self.cfg:return None
+        async with ClientSession(timeout=ClientTimeout(total=5),trust_env=False) as session:
+            try:
+                # Do not send a hello, take a device slot, or touch the pairing.
+                async with asyncio.timeout(5):
+                    async with session.ws_connect(self.url+'/ws',origin=self.cfg.origin,max_msg_size=128) as ws:
+                        msg=await ws.receive(timeout=3)
+                        if msg.type==WSMsgType.TEXT and re.fullmatch(r'[a-zA-Z0-9_-]{32}',msg.data):return True
+            except Exception as e:
+                if getattr(e,'status',None)==530:return False
+            try:
+                async with session.get('https://cloudflare-dns.com/dns-query',
+                        params={'name':match[1],'type':'A'},headers={'Accept':'application/dns-json'},
+                        allow_redirects=False) as r:
+                    if r.status!=200:return None
+                    result=await r.json(content_type=None)
+                    questions=result.get('Question') or []
+                    if (result.get('Status')==3 and len(questions)==1 and
+                        questions[0].get('name','').rstrip('.').lower()==match[1] and
+                        any(x.get('type')==6 and x.get('name','').rstrip('.')=='trycloudflare.com'
+                            for x in result.get('Authority',[]))):return False
+            except Exception:pass
+        return None
+
+    async def route_usable(self):
+        if self.clients:
+            result=True
+        else:
+            result=await self.public_route()
+        if self.stop.is_set() or self.tunnel_stale:return False
+        if self.clients or result is True:
+            self.route_failures=0
+            self.missing_since=None
+            self.next_route_check=time.monotonic()+180
+            self.healthy=True
+            return True
+        if result is None:
+            self.next_route_check=time.monotonic()+45
+            return not self.route_failures
+        self.route_failures+=1
+        # An authoritative negative response can be cached for a minute.
+        # Recheck beyond that interval before abandoning a newly registered name.
+        self.next_route_check=time.monotonic()+(15 if self.route_failures==1 else 75)
+        self.healthy=False
+        self.ui.put(('state','正在核对 Cloudflare 公网地址…'))
+        now=time.monotonic()
+        if self.missing_since is None:self.missing_since=now
+        # Quick Tunnel registration can precede publication of its public DNS.
+        # Keep a healthy, never-published tunnel alive across propagation delays.
+        # The metrics check still rotates a disconnected tunnel independently.
+        initial=not self.published_url and self.awaiting_route
+        if self.route_failures>=3 and initial and now-self.missing_since<DNS_STARTUP_GRACE:
+            self.next_route_check=now+45
+            return False
+        if self.route_failures>=3:
+            self.tunnel_reason='dns'
+            self.tunnel_stale=True
+            self.ready=False
+        return False
+
     async def probe_tunnel_ready(self):
         if not self.metrics_port:
             return True
@@ -235,7 +369,12 @@ class Host:
                 continue
             if ok:
                 self.health_failures=0
-                self.healthy=True
+                if self.cfg and (self.clients and self.route_failures or time.monotonic()>=self.next_route_check):
+                    if not await self.route_usable():continue
+                    if self.awaiting_route and not self.publish_blocked:
+                        self.awaiting_route=False
+                        self.announce()
+                self.healthy=not self.route_failures
             else:
                 self.health_failures+=1
                 if self.health_failures==1:
@@ -293,6 +432,7 @@ class Host:
                 if self.tunnel_stale:
                     self.retryable=True
                     self.ui.put(('tunnel-reason','unhealthy' if self.tunnel_reason=='unknown' else self.tunnel_reason))
+                    if self.tunnel_reason=='dns':raise Friendly('Cloudflare 公网地址无法解析，正在自动更换。')
                     raise Friendly('隧道已失活，正在自动重建。')
                 if keep_bridge and self.cfg and not self.ready and time.monotonic()-start>=60:
                     self.retryable=True

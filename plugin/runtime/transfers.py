@@ -4,7 +4,9 @@ from pathlib import Path
 from urllib.parse import unquote
 
 MAX=12*1024*1024
+MAX_OUTPUT=64*1024*1024
 CHUNK=49152
+LINK=re.compile(r'!?\[[^\]\n]{0,250}\]\((<[^>\n]{1,700}>|(?:[^()\n]|\([^()\n]{0,200}\)){1,700})\)')
 IMAGES={'.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp','.gif':'image/gif'}
 TEXT=set('.txt .md .csv .tsv .json .log .py .js .ts .html .css .xml .yaml .yml .cpp .c .h .m .tex'.split())
 DOCS=set('.pdf .docx .pptx .xlsx .doc .ppt .xls .rtf .zip .step .stp .stl .obj .glb .dxf .dwg .heic .heif .mp3 .wav .m4a'.split())
@@ -72,32 +74,45 @@ class Files:
         return paths
     def consume(self,keys):
         for key in keys:self.pending.pop(key,None)
-    def outputs(self,tid,thread,items):
-        # Offer only explicit local links in assistant replies within this workspace.
+    def outputs(self,tid,thread,items,generated=None):
+        # Bind each card to its exact reply. Read requests still accept only opaque keys.
         found=[];cwd=thread.get('cwd')
         if not cwd:return []
         root=Path(cwd).resolve()
         if root==Path(root.anchor) or root==Path.home().resolve():return []
+        image_root=None
+        if generated and re.fullmatch(r'[0-9a-fA-F-]{36}',tid):
+            candidate=generated/tid
+            if candidate.resolve()==candidate:image_root=candidate
         for msg in reversed(items):
             if msg['role']!='bot':continue
-            for link in re.findall(r'\[[^\]\n]{1,250}\]\(([^)\n]{1,700})\)',msg['text']):
-                link=unquote(link.strip('<>')).strip()
-                if link.startswith('/' ) and re.match(r'^/[a-zA-Z]:/',link):link=link[1:]
-                if '://' in link or link.startswith(('\\\\','//')) or '..' in Path(link).parts:continue
+            msg['fileRefs']=[]
+            for match in LINK.finditer(msg['text']):
+                link=unquote(match[1].strip('<>')).strip().replace('\\','/')
+                if link.lower().startswith('file:///'):link=link[7:]
+                if re.match(r'^/[a-zA-Z]:/',link):link=link[1:]
+                if '://' in link or link.startswith('//') or '..' in Path(link).parts or len(link)>700:continue
                 try:
-                    path=(root/Path(link)).resolve(strict=True)
-                    rel=path.relative_to(root)
+                    raw=root/Path(link)
+                    scope=root
+                    if image_root and raw.parent==image_root and raw.suffix.lower() in IMAGES:scope=image_root
+                    if not raw.is_relative_to(scope):continue
+                    path=raw.resolve(strict=True)
+                    rel=path.relative_to(scope)
                     if any(x.startswith('.') or ':' in x or x.lower() in ('node_modules','vendor','__pycache__') for x in rel.parts):continue
-                    if path.suffix.lower() not in ALLOW or not path.is_file() or path.stat().st_size>MAX:continue
+                    if path.suffix.lower() not in ALLOW or not path.is_file() or path.stat().st_size>MAX_OUTPUT:continue
+                    if scope==image_root and (path.parent!=scope or path.suffix.lower() not in IMAGES):continue
                     if re.search(r'(?i)(credentials?|secrets?|passwords?|auth\.json|tokens?\.json|id_rsa|\.env\b)',path.name):continue
                     st=path.stat()
                     key=hashlib.sha256(repr((tid,str(path),st.st_size,st.st_mtime_ns)).encode()).hexdigest()[:32]
-                    if any(x['key']==key for x in found):continue
-                    self.links[(tid,key)]=(root,path,st.st_size,st.st_mtime_ns)
-                    found.append(dict(key=key,name=path.name,size=st.st_size))
-                    if len(found)>=10:break
+                    msg['fileRefs'].append(dict(link=match[0],key=key))
+                    if not any(x['key']==key for x in found):
+                        self.links.pop((tid,key),None)
+                        self.links[(tid,key)]=(scope,path,st.st_size,st.st_mtime_ns)
+                        found.append(dict(key=key,name=path.name,size=st.st_size))
+                    if len(found)>=32 or len(msg['fileRefs'])>=64:break
                 except (OSError,ValueError,RuntimeError):continue
-            if len(found)>=10:break
+            if len(found)>=32:break
         while len(self.links)>256:self.links.pop(next(iter(self.links)))
         return found
     def read(self,tid,key,offset):

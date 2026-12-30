@@ -26,7 +26,7 @@ def serve(route):
     f=WEB/(Path(urlsplit(route.request.url).path).name or 'index.html')
     if not f.is_file():return route.abort()
     if f.name=='app.js':
-        code=f.read_text(encoding='utf8').split('prepare().catch(')[0]+FIXTURE
+        code=f.read_text(encoding='utf8').rsplit('\nstartConnection()',1)[0]+FIXTURE
         return route.fulfill(body=code,content_type='application/javascript')
     route.fulfill(path=f)
 

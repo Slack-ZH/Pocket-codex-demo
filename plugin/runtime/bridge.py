@@ -4,7 +4,7 @@ from pathlib import Path
 
 from transfers import Files, TransferError, IMAGES
 import aiohttp
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 import time
 
 def codex_home():
@@ -155,15 +155,96 @@ def parent_id(t):
 def brief(t):
     return dict(id=t['id'],title=title(t),folder=Path(t.get('cwd') or '').name or '本机',time=t.get('updatedAt',0))
 
-def messages(t):
+REPLY_OPEN='<send_user_message_question_reply>'
+REPLY_CLOSE='</send_user_message_question_reply>'
+
+def reply_rows(text):
+    text=text.strip()
+    if not text.startswith(REPLY_OPEN) or not text.endswith(REPLY_CLOSE):return []
+    try:rows=json.loads(text[len(REPLY_OPEN):-len(REPLY_CLOSE)])
+    except (ValueError,RecursionError):return []
+    if not isinstance(rows,list) or not all(isinstance(row,dict) and all(
+            isinstance(row.get(k),str) for k in ('questionItemId','question','answer')) for row in rows):return []
+    return rows
+
+def user_text(item):
+    return '\n'.join(x.get('text','') for x in item.get('content',[]) if x.get('type')=='text')
+
+def normalize_questions(rows,call=None):
+    if not isinstance(rows,list) or not 1<=len(rows)<=32:return []
+    result=[];seen=set()
+    for i,q in enumerate(rows):
+        if not isinstance(q,dict) or q.get('isSecret'):return []
+        title=q.get('title' if call else 'question')
+        ident=json.dumps(['request_user_input_async',call,i],separators=(',',':')) if call else q.get('id')
+        if not isinstance(title,str) or not title.strip() or not isinstance(ident,str) or not ident or ident in seen:return []
+        seen.add(ident)
+        choices=[]
+        opts=q.get('options') or []
+        if not isinstance(opts,list):return []
+        for opt in opts:
+            if isinstance(opt,str):opt={'label':opt}
+            if not isinstance(opt,dict) or not isinstance(opt.get('label'),str) or not opt['label'].strip():return []
+            choices.append(dict(label=opt['label'],description=str(opt.get('description') or '')))
+        result.append(dict(id=ident,title=title,options=choices,custom=bool(call or not choices or q.get('isOther'))))
+    return result
+
+def pending_async(thread):
+    # Codex records an async question as an agent message, not a server request.
+    # A separate stdio reader reports the live desktop turn as interrupted.
+    turns=thread.get('turns') or []
+    if not turns:return []
+    turn=turns[-1];turn_id=turn.get('id')
+    if not turn_id or turn.get('status')=='failed' or (turn.get('status')=='interrupted' and turn.get('completedAt') is not None):return []
+    groups={}
+    for item in turn.get('items',[]):
+        if item.get('type')=='agentMessage' and item.get('delivery')=='async' and item.get('questions'):
+            call=item.get('id')
+            if not isinstance(call,str) or not call:continue
+            qs=normalize_questions(item['questions'],call)
+            if qs:groups[call]=qs
+        elif item.get('type')=='userMessage' and groups:
+            for answer in reply_rows(user_text(item)):
+                try:kind,call,index=json.loads(answer['questionItemId'])
+                except (TypeError,ValueError,RecursionError):continue
+                if kind!='request_user_input_async' or not isinstance(call,str) or type(index)!=int:continue
+                ident=json.dumps([kind,call,index],separators=(',',':'))
+                if call in groups:
+                    groups[call]=[q for q in groups[call] if q['id']!=ident or q['title']!=answer['question']]
+    # A final answer can invite the user to respond after the turn ends.
+    # Keep unanswered cards on this turn only, with the same draft key.
+    return [dict(key=uuid.uuid5(uuid.NAMESPACE_URL,json.dumps([thread['id'],turn_id,call,qs],ensure_ascii=False)).hex,
+                 turn=turn_id,call=call,questions=qs) for call,qs in groups.items() if qs]
+
+def validated_answers(questions,values):
+    if not isinstance(values,list) or len(questions)!=len(values):raise Friendly('请回答每个问题。')
+    result=[]
+    for q,v in zip(questions,values):
+        if not isinstance(v,dict):raise Friendly('请重新选择答案。')
+        idx=v.get('index')
+        if type(idx)==int and 0<=idx<len(q['options']):answer=q['options'][idx]['label']
+        elif idx is None and q['custom'] and isinstance(v.get('text'),str):answer=v['text'].strip()
+        else:raise Friendly('选项已变化，请刷新后再试。')
+        if not answer or len(answer)>3000:raise Friendly('请填写 1 至 3000 字的回答。')
+        result.append(dict(questionItemId=q['id'],question=q['title'],answer=answer))
+    return result
+
+def messages(t,hide_call=None):
     out=[]
     for turn in t.get('turns',[])[-36:]:
         for i in turn.get('items',[]):
             if i['type']=='userMessage':
-                text='\n'.join(x.get('text','') for x in i.get('content',[]) if x.get('type')=='text')
+                text=user_text(i)
+                answers=reply_rows(text)
+                if answers:text='\n'.join(a['answer'] for a in answers)
                 if text:out.append(dict(role='me',text=text[-14000:]))
             elif i['type']=='agentMessage' and i.get('text'):
+                if hide_call and i.get('id')==hide_call:continue
                 out.append(dict(role='bot',text=i['text'][-24000:]))
+            elif i['type']=='imageGeneration' and i.get('savedPath'):
+                path=Path(i['savedPath'])
+                if path.suffix.lower() in IMAGES and path.is_absolute():
+                    out.append(dict(role='bot',text='![生成的图片]('+quote(path.as_posix(),safe='/:')+')'))
         if turn.get('status')=='failed':
             out.append(dict(role='notice',text='这轮任务失败了，请在电脑端查看详情。'))
     # Keep the last part of long conversations within a mobile-sized response.
@@ -177,6 +258,7 @@ def messages(t):
 class Bridge:
     def __init__(self):
         self.seq=0; self.pending={}; self.known={}; self.fresh=set(); self.active={}; self.owned=set()
+        self.inputs={};self.submitted={};self.question_hints={};self.queue_only={}
         self.approvals={}; self.notices={}; self.stamps={}; self.lock=asyncio.Lock()
         self.process=None;self.reader=None; self.stream={}; self.parents={}; self.visible=set()
         self.session=None; self.ws=None; self.shared=False; self.endpoint=''
@@ -250,7 +332,7 @@ class Bridge:
                 t.get('source')=='vscode' and not t.get('ephemeral') and not t.get('forkedFromId')}
 
     def can_handoff(self):
-        return self.alive and not (self.active or self.pending or self.approvals or
+        return self.alive and not (self.active or self.pending or self.approvals or self.inputs or
             self.queued or self.tracking or self.shared_watch or self.owned or
             self.fresh or self.releases or self.successor)
 
@@ -283,7 +365,7 @@ class Bridge:
             await asyncio.gather(self.reader,return_exceptions=True)
         self.reader=self.process=self.proxy=self.ws=self.session=None
         self.shared=False;self.endpoint=''
-        for obj in (self.owned,self.active,self.approvals,self.stream,self.fresh,self.early_done):obj.clear()
+        for obj in (self.owned,self.active,self.approvals,self.inputs,self.stream,self.fresh,self.early_done):obj.clear()
     async def write(self,m):
         if not self.alive:raise Friendly('Codex 已断开，请在电脑上重新启动。')
         if self.shared:
@@ -393,6 +475,8 @@ class Bridge:
                 if full.get('id')!=tid:return None
                 turns=full.get('turns',[])
             turn=next((t for t in turns if t.get('id')==turn_id),None)
+        if turn and tid in self.known:
+            self.remember_prompt(tid,turn)
         if not turn or turn.get('status') not in ('completed','failed','interrupted'):return None
         return dict(title=title(row),body=last_answer(turn),target=notice_target(tid),status=turn['status'])
 
@@ -467,6 +551,122 @@ class Bridge:
             rows.append(row)
         return rows
 
+    def remember_prompt(self,tid,turn):
+        # Hints contain no question text. Opening a card always reads the original.
+        groups=pending_async(dict(id=tid,turns=[turn]))
+        g=next((g for g in groups if g['key'] not in self.submitted),None)
+        if not g:self.question_hints.pop(tid,None)
+        else:self.question_hints[tid]=(g['key'],time.monotonic())
+
+    async def question_inbox(self):
+        rows=[dict(id=r['id'],key=r['key'],title=title(self.known[r['id']]),kind='question')
+              for r in self.input_requests() if r['id'] in self.known]
+        for tid,(key,checked) in list(self.question_hints.items()):
+            if tid not in self.known or tid not in self.visible or key in self.submitted:
+                self.question_hints.pop(tid,None);continue
+            if any(r['id']==tid for r in rows):continue
+            if time.monotonic()-checked>6:
+                try:
+                    latest=await self.call('thread/turns/list',dict(threadId=tid,limit=1,itemsView='full',sortDirection='desc'))
+                    self.remember_prompt(tid,next(iter(latest['data']),{}))
+                except (Friendly,KeyError):continue
+                if tid not in self.question_hints:continue
+                key=self.question_hints[tid][0]
+            rows.append(dict(id=tid,key=key,title=title(self.known[tid]),kind='question'))
+        return rows
+
+    def input_requests(self,tid=None):
+        for key,req in list(self.inputs.items()):
+            thread,request,questions,method,turn=req
+            if not self.valid_request(req):
+                self.inputs.pop(key,None)
+                continue
+            if tid is None or tid==thread:
+                yield dict(key=key,id=thread,questions=questions,turn=turn,mode='request')
+
+    def choice_for(self,t,working):
+        tid=t['id']
+        native=next(self.input_requests(tid),None)
+        if native:return native
+        for group in pending_async(t):
+            if group['key'] in self.submitted:continue
+            if group['key'] in self.queue_only:mode='queue'
+            elif working:
+                direct=self.active.get(tid)==group['turn'] or (self.shared and self.shared_watch.get(tid)==group['turn'])
+                mode='direct' if direct else 'queue'
+            elif t['turns'][-1].get('status')=='completed':mode='followup'
+            else:continue
+            return dict(group,mode=mode,id=tid)
+
+    async def answer_questions(self,tid,d):
+        key=d.get('key')
+        if not isinstance(key,str):raise Friendly('请刷新问题。')
+        if key in self.submitted:raise Friendly('这个问题已提交，请刷新查看。')
+        # Re-read under the bridge lock. Never trust a phone-supplied turn,
+        # question title, option label, server request id or reply envelope.
+        snap=await self.snapshot(tid)
+        group=snap.get('choice')
+        if not group or group['key']!=key:raise Friendly('问题已回答或发生变化，请刷新查看。')
+        mode=group['mode']
+        if d.get('mode')!=mode:raise Friendly('任务状态已变化，请核对后再提交。')
+        rows=validated_answers(group['questions'],d.get('answers'))
+        turn=group['turn']
+        if mode=='request':
+            req=self.inputs.pop(key,None)
+            if not req or req[0]!=tid or not self.valid_request(req):raise Friendly('问题已失效。')
+            result={'answers':{r['questionItemId']:{'answers':[r['answer']]} for r in rows}}
+            await self.write({'id':req[1],'result':result})
+            return {'ok':True}
+        text=REPLY_OPEN+'\n'+json.dumps(rows,ensure_ascii=False,separators=(',',':')).replace('<',r'\u003c')+'\n'+REPLY_CLOSE+'\n'
+        if len(text)>32000:raise Friendly('回答过长，请缩短后提交。')
+        inputs=[{'type':'text','text':text,'text_elements':[]}]
+        if mode=='queue':
+            if d.get('queue') is not True or not group.get('canQueue') or tid in self.queued:
+                raise Friendly('暂时不能排队，请稍后查看电脑原对话。')
+            # An answer queued from another device must not be added a second time.
+            existing=await self.call('thread/queue/list',{'threadId':tid,'limit':100})
+            ids={r['questionItemId'] for r in rows}
+            if existing.get('nextCursor') or any(r['questionItemId'] in ids for item in existing['data']
+                    for r in reply_rows(user_text({'content':item.get('input',[])}))):
+                raise Friendly('请先核对原对话中已排队的回答。')
+            result=await self.enqueue(tid,' · '.join(r['answer'] for r in rows),inputs)
+        elif mode=='direct':
+            result=await self.call('turn/steer',{'threadId':tid,'expectedTurnId':turn,
+                'clientUserMessageId':str(uuid.uuid4()),'input':inputs})
+            if result.get('turnId')!=turn:raise Friendly('未确认原任务回执，请刷新核对。')
+        elif mode=='followup':
+            if snap['state']!='idle' or tid in self.queued:raise Friendly('当前对话状态已变化，请刷新。')
+            if tid not in self.owned:
+                try:resumed=await self.call('thread/resume',{'threadId':tid,'excludeTurns':True})
+                except WriterBusy:
+                    self.queue_only[key]=tid
+                    raise Friendly('电脑正在使用原对话，已保留选择。可手动排队发送。') from None
+                target=resumed.get('thread') or {}
+                if target.get('id')!=tid:raise Friendly('对话编号已变化。')
+                self.owned.add(tid)
+                if (target.get('status') or {}).get('type')=='active':
+                    self.release_later(tid);raise Friendly('电脑已开始新任务，请刷新。')
+                latest=(await self.call('thread/read',{'threadId':tid,'includeTurns':True}))['thread']
+                if latest.get('id')!=tid or (self.choice_for(latest,False) or {}).get('key')!=key:
+                    self.release_later(tid);raise Friendly('电脑已更新，请刷新查看。')
+            self.active[tid]='starting'
+            self.tracking[tid]=(None,time.monotonic())
+            try:
+                reply=await self.call('turn/start',{'threadId':tid,'input':inputs,'clientUserMessageId':str(uuid.uuid4())})
+                new_turn=reply['turn']['id']
+                if (tid,new_turn) not in self.early_done:self.active[tid]=new_turn
+                self.early_done.discard((tid,new_turn))
+            except Exception:
+                if self.active.get(tid)=='starting':
+                    self.active.pop(tid,None);self.tracking.pop(tid,None);self.release_later(tid)
+                raise
+            result={}
+        else:raise Friendly('请刷新后再试。')
+        self.submitted[key]=tid
+        self.queue_only.pop(key,None);self.question_hints.pop(tid,None)
+        if len(self.submitted)>512:self.submitted.pop(next(iter(self.submitted)))
+        return {'ok':True,'queued':bool(result.get('queued')),'queuePreview':result.get('queuePreview')}
+
     async def event(self,m):
         method=m['method']; p=m.get('params') or {}; tid=p.get('threadId')
         if method in ('item/started','item/fileChange/patchUpdated') and (tid in self.active or tid in self.shared_watch):
@@ -484,6 +684,17 @@ class Bridge:
             # Another client may be waiting for its own approvals. Never answer for it.
             watched=self.shared and tid in self.shared_watch and p.get('turnId')==self.shared_watch[tid]
             if self.shared and not watched and (tid not in self.active or self.active[tid]!=p.get('turnId')):return
+            if method=='item/tool/requestUserInput' and (tid in self.active or watched):
+                turn=p.get('turnId')
+                if not turn or (not watched and self.active.get(tid) not in ('starting',turn)):return
+                if any(r[0]==tid and r[1]==m['id'] for r in self.inputs.values()):return
+                questions=normalize_questions(p.get('questions'))
+                if not questions:
+                    self.notices[tid]='此问题需要在电脑端处理。'
+                    if not self.shared:await self.write({'id':m['id'],'error':{'code':-32602,'message':'Unsupported question format'}})
+                    return
+                self.inputs[uuid.uuid4().hex]=(tid,m['id'],questions,method,turn)
+                return
             if (tid in self.active or watched) and method in ('item/commandExecution/requestApproval','item/fileChange/requestApproval','item/permissions/requestApproval'):
                 turn=p.get('turnId')
                 if not turn or (not watched and self.active.get(tid) not in ('starting',turn)):return
@@ -519,6 +730,12 @@ class Bridge:
                 await self.write({'id':m['id'],'error':{'code':-32601,'message':'Unsupported mobile request'}})
                 if tid:self.notices[tid]='手机暂不支持这项交互，请回电脑查看。'
             return
+        if method in ('thread/closed','turn/completed','serverRequest/resolved'):
+            for key,r in list(self.inputs.items()):
+                if tid and r[0]!=tid:continue
+                if method=='serverRequest/resolved' and r[1]!=p.get('requestId'):continue
+                if method=='turn/completed' and r[4]!=(p.get('turn') or {}).get('id'):continue
+                self.inputs.pop(key,None)
         if method=='thread/closed':
             self.shared_watch.pop(tid,None)
             self.stream.pop(tid,None)
@@ -556,6 +773,8 @@ class Bridge:
         if method=='item/agentMessage/delta' and (own or watched):
             oldid,old=self.stream.get(tid,(None,''))
             self.stream[tid]=(p.get('itemId'),((old if p.get('itemId')==oldid else '')+p.get('delta',''))[-24000:])
+        if method=='item/completed' and (own or watched) and (p.get('item') or {}).get('questions'):
+            self.remember_prompt(tid,dict(id=p.get('turnId'),status='inProgress',items=[p['item']]))
         if method=='turn/completed' or (method=='item/completed' and p.get('item',{}).get('type')=='agentMessage' and (own or watched)):
             self.stream.pop(tid,None)
     def mark(self,tid):
@@ -654,7 +873,6 @@ class Bridge:
                 if Path(t['path']).stat().st_size!=self.stamps[tid]:state='changed'
             except (OSError,TypeError):state='unknown'
         approval=next(iter(self.approvals_for_phone(tid,True)),None)
-        items=messages(t)
         notice=self.notices.get(tid,'')
         # Keep submissions outside history until the original turn contains our clientId.
         working=state in ('desktop','running')
@@ -664,10 +882,6 @@ class Bridge:
             if queued:
                 state='queued';notice=queued
                 if tid in self.queued:preview=self.queued[tid][2]
-        if tid in self.stream:
-            delta=self.stream[tid][1]
-            if items and items[-1]['role']=='bot' and delta.startswith(items[-1]['text']):items[-1]['text']=delta
-            elif delta and (not items or not items[-1]['text'].endswith(delta)):items.append(dict(role='bot',text=delta))
         remote=next((turn.get('id') for turn in reversed(t.get('turns',[])) if turn.get('status')=='inProgress'),None)
         if self.shared and working and tid not in self.active and remote and (t.get('status') or {}).get('type')=='active' and self.describe(t)['kind']=='desktop' and tid not in self.shared_watch:
             # Subscribe only to a thread actually loaded on this server. A disk
@@ -694,9 +908,19 @@ class Bridge:
             self.approvals={k:v for k,v in self.approvals.items() if v[0]!=tid}
             approval=None
             self.release_later(tid)
+        choice=self.choice_for(t,working)
+        if choice and choice['mode']=='queue':
+            choice['canQueue']=state in ('desktop','idle') and self.describe(t)['kind']=='desktop' and t.get('canAcceptDirectInput') is not False
+        if choice and choice.get('call'):self.question_hints[tid]=(choice['key'],time.monotonic())
+        else:self.question_hints.pop(tid,None)
+        items=messages(t,(choice or {}).get('call'))
+        if tid in self.stream:
+            delta=self.stream[tid][1]
+            if items and items[-1]['role']=='bot' and delta.startswith(items[-1]['text']):items[-1]['text']=delta
+            elif delta and (not items or not items[-1]['text'].endswith(delta)):items.append(dict(role='bot',text=delta))
         shown=next((x.get('id') for x in reversed(t.get('turns',[])) if x.get('status')=='completed' and last_answer(x)),None)
         return {**self.describe(t),**task_clock(t,working,self.active.get(tid)),'items':items,'target':notice_target(tid),'shownTurn':shown,'queuePreview':preview,'working':working,'model':t.get('model'),'effort':t.get('reasoningEffort'),
-                'sharedTurn':self.shared_watch.get(tid),'files':await asyncio.to_thread(self.files.outputs,tid,t,items),'state':state,'approval':approval,'notice':notice,'canQueue':state=='desktop' and self.describe(t)['kind']=='desktop' and t.get('canAcceptDirectInput') is not False}
+                'sharedTurn':self.shared_watch.get(tid),'files':await asyncio.to_thread(self.files.outputs,tid,t,items,codex_home()/'generated_images'),'state':state,'choice':choice,'approval':approval,'notice':notice,'canQueue':state=='desktop' and self.describe(t)['kind']=='desktop' and t.get('canAcceptDirectInput') is not False}
     async def handle(self,d):
         try:return await self.dispatch(d)
         except TransferError as e:raise Friendly(str(e)) from None
@@ -709,7 +933,8 @@ class Bridge:
             op=d.get('op');tid=d.get('id')
             if op=='approvals':
                 extra=self.notice_state(d) if getattr(self,'notice_state',None) and d.get('pushVersion')==51 else {}
-                return {'pending':self.approvals_for_phone(),**extra}
+                prompts=await self.question_inbox()
+                return {'pending':self.approvals_for_phone(),'questions':prompts,**extra}
             if op=='models':return {'models':await self.catalog()}
             if op=='list':
                 threads=await self.listing()
@@ -722,6 +947,7 @@ class Bridge:
                 tid=t['id']; self.known[tid]=t; self.owned.add(tid); self.fresh.add(tid)
                 return {**self.describe(t),'items':[],'state':'idle','approval':None,'notice':''}
             if tid not in self.known:raise Friendly('请从最近对话中选择。')
+            if op=='answer':return await self.answer_questions(tid,d)
             if op=='threadAction':
                 action=d.get('action')
                 if action not in ('archive','delete','pin','unpin','rename','moveProject','fork','markUnread'):

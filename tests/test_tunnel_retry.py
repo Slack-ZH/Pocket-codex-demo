@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from plugin_sandbox import MemoryStore, sandbox
 
 root = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(Path(os.environ.get('POCKET_TEST_PLUGIN', root/'dist/PocketCodex-0.5.7-Windows-x64/pocket-codex')).resolve()))
+sys.path.insert(0, str(Path(os.environ.get('POCKET_TEST_PLUGIN', root/'dist/PocketCodex-0.5.8-Windows-x64/pocket-codex')).resolve()))
 import server
 import locator
 REAL_PUBLISH = locator.publish
@@ -36,6 +36,9 @@ class Process:
 
 
 class Host(sc.DesktopHost):
+    async def public_route(self):
+        return True
+
     def __init__(self, *args):
         super().__init__(*args)
         self.bridge = Mock(alive=True, shared=False, close=AsyncMock())
@@ -332,6 +335,60 @@ class RetryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.launch.await_count, 2)
             # Ensure real event loop yields cleanly before teardown.
             await real_sleep(0)
+
+    async def test_missing_public_dns_never_publishes_then_retries(self):
+        c=self.controller
+        p1=Process(lines=b'https://broken.trycloudflare.com\nRegistered tunnel connection\n')
+        p2=Process(lines=b'https://fresh.trycloudflare.com\nRegistered tunnel connection\n')
+        self.launch.side_effect=[p1,p2]
+        async def route(host):
+            return host.tunnel is p2
+        async def metrics(host):
+            host.next_route_check=0
+            return True
+        with (patch.object(pocket,'DNS_STARTUP_GRACE',0),
+              patch.object(pocket,'HEALTH_INTERVAL',.01),
+              patch.object(Host,'probe_tunnel_ready',metrics),
+              patch.object(Host,'public_route',route)):
+            c.start()
+            gate=await self.waiting(5)
+            self.publish.assert_not_awaited()
+            self.assertTrue(c.host.tunnel_stale)
+            self.assertFalse(c.state()['relay_ready'])
+            gate.set()
+            await self.until(lambda:c.state()['relay_ready'])
+            self.assertEqual(self.encrypt.call_args.args[2],'https://fresh.trycloudflare.com')
+            self.assertEqual(self.publish.await_count,1)
+
+    async def test_late_dns_preserves_unpublished_route_but_not_dead_route(self):
+        host=Host(relay.Events(),self.store.load(),self.store)
+        host.public_route=AsyncMock(return_value=False)
+        host.awaiting_route=True
+        for _ in range(4):self.assertFalse(await host.route_usable())
+        self.assertFalse(host.tunnel_stale)
+        self.assertFalse(host.healthy)
+        host.public_route.return_value=True
+        self.assertTrue(await host.route_usable())
+        self.assertIsNone(host.missing_since)
+        host.public_route.return_value=False
+        await host.route_usable()
+        host.missing_since-=pocket.DNS_STARTUP_GRACE+1
+        for _ in range(2):self.assertFalse(await host.route_usable())
+        self.assertTrue(host.tunnel_stale)
+
+    async def test_dns_propagation_and_connected_phone(self):
+        host=Host(relay.Events(),self.store.load(),self.store)
+        host.public_route=AsyncMock(side_effect=[False,None,True,False])
+        self.assertFalse(await host.route_usable())
+        self.assertFalse(await host.route_usable())
+        self.assertTrue(await host.route_usable())
+        self.assertEqual(host.route_failures,0)
+        self.assertFalse(await host.route_usable())
+        host.clients.add(object())
+        self.assertTrue(await host.route_usable())
+        self.assertEqual(host.route_failures,0)
+        self.assertEqual(host.public_route.await_count,4)
+        self.assertFalse(host.tunnel_stale)
 
     async def test_transient_health_blip_does_not_restart(self):
         p1 = Process(lines=b'https://blip-fixture.trycloudflare.com\nRegistered tunnel connection\n')
