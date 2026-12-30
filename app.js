@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id), encoder=new TextEncoder(),decoder=new TextDecoder()
 let paired=false, ws=null, current='', activeView='gate', snapshot=null, busy=false, reading=false, retryTimer, delay=1200,toastTimer, lastHash='', userClosed=false, tick=0
 const paletteNames={white:'云白',blue:'蓝白',green:'原版墨绿'}
-let drawerOpen=false,drawerTimer=0,drawerTouch=null,lastListSync=0
+let drawerOpen=false,drawerTimer=0,drawerTouch=null,lastListSync=0,multiDevice=false,companion=false
 function syncDrawer(){
   const dot=$('drawerDot'),state=$('drawerStatus'),detail=$('drawerSyncText')
   if(!dot||!state||!detail)return
@@ -13,12 +13,16 @@ function syncDrawer(){
   $('drawerNotificationState').textContent=$('pushToggle')?.classList.contains('on')?'已开启':'未开启'
   $('drawerPaletteState').textContent=paletteNames[document.documentElement.dataset.palette]||'云白'
   $('drawerShare').hidden=!canShare||homeSlot
+  $('drawerDevices').hidden=!isPages
+  $('drawerDeviceHint').textContent=companion?'已关联':'添加平板'
+  $('drawerNotifications').hidden=companion
   $('drawerNotificationCheck').hidden=$('pushCheck')?.hidden!==false
-  $('drawerNotifications').disabled=$('pushToggle')?.hidden!==false
+  $('drawerNotifications').disabled=$('pushToggle').hidden||$('pushToggle').disabled
 }
 function openDrawer(){
   if(activeView!=='home')return
   clearTimeout(drawerTimer);drawerOpen=true
+  $('brand').setAttribute('aria-expanded','true')
   $('sideDrawer').hidden=false;$('drawerScrim').hidden=false
   $('sideDrawer').classList.remove('closing');$('drawerScrim').classList.remove('closing')
   $('sideDrawer').classList.add('open');$('drawerScrim').classList.add('open')
@@ -27,6 +31,7 @@ function openDrawer(){
 }
 function closeDrawer(){
   if(!drawerOpen&&$('sideDrawer').hidden)return
+  $('brand').setAttribute('aria-expanded','false')
   clearTimeout(drawerTimer);drawerOpen=false;$('sideDrawer').classList.remove('open');$('drawerScrim').classList.remove('open')
   $('sideDrawer').classList.add('closing');$('drawerScrim').classList.add('closing')
   $('sideDrawer').setAttribute('aria-hidden','true');$('home').inert=false
@@ -39,6 +44,7 @@ function openDrawerDiagnostics(){
   body.append(list,el('p','modelNote','这里只显示当前手机的连接和同步状态，不会显示配对密钥。'))
 }
 function drawerGestureStart(e){
+  drawerTouch=null
   if(activeView!=='home'||$('sheet').open||e.touches.length!==1)return
   const p=e.touches[0]
   if(drawerOpen){
@@ -55,7 +61,7 @@ function drawerGestureMove(e){
   if(!g||e.touches.length!==1||!p||p.identifier!==g.id)return
   const dx=p.clientX-g.x,dy=Math.abs(p.clientY-g.y)
   if(!g.locked){
-    if(Math.max(dx,dy)<8)return
+    if(Math.max(Math.abs(dx),dy)<8)return
     if((g.mode==='open'&&dx<=0)||(g.mode==='close'&&dx>=0)||Math.abs(dx)<dy*1.2){drawerTouch=null;return}
     g.locked=true
   }
@@ -72,14 +78,88 @@ document.addEventListener('touchstart',drawerGestureStart,{passive:true,capture:
 document.addEventListener('touchmove',drawerGestureMove,{passive:false,capture:true})
 document.addEventListener('touchend',drawerGestureEnd,{passive:false,capture:true})
 document.addEventListener('touchcancel',()=>{drawerTouch=null},{passive:true,capture:true})
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&drawerOpen){e.preventDefault();closeDrawer()}})
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&drawerOpen&&!$('sheet').open){e.preventDefault();closeDrawer()}})
 $('drawerScrim').onclick=closeDrawer
 $('drawerRefresh').onclick=()=>{if(!paired){resumeConnection();return}refresh(true)}
-$('drawerReconnect').onclick=()=>{userClosed=false;if(paired){wakePhone();refresh(true)}else resumeConnection()}
-$('drawerNotifications').onclick=()=>{$('pushToggle').click();setTimeout(syncDrawer,80)}
+$('drawerReconnect').onclick=()=>{if(paired){wakePhone();refresh(true)}else retryConnection()}
+$('drawerNotifications').onclick=()=>$('pushToggle').click()
 $('drawerNotificationCheck').onclick=()=>{$('pushCheck').click();syncDrawer()}
-$('drawerAppearance').onclick=()=>{$('palette').click()}
+$('brand').onclick=openDrawer
 $('drawerShare').onclick=()=>{$('shareHome').click()}
+$('drawerDevices').onclick=openDevices
+async function openDevices(){
+  const body=sheet('设备管理'),panel=el('div','devicePanel','')
+  body.append(panel)
+  if(!paired||!multiDevice||companion){
+    panel.append(el('p','modelNote',!paired?'请先连接电脑。':companion?
+      '本机 · '+record.deviceId.slice(-4).toUpperCase()+'，已关联同一台电脑。请在主设备上管理连接和任务通知。':
+      '电脑端尚未加载多设备功能。请更新并重新启动 Pocket Codex 后再试。'))
+    return
+  }
+  const note=el('p','modelNote','已关联的设备可以查看对话、发送指令和处理审批。任务通知仍由主设备接收。')
+  const list=el('div','',''),add=el('button','solid','添加平板或其他设备')
+  const area=el('div','inviteArea',''),hint=el('p','modelNote','正在读取设备…')
+  panel.append(note,list,add,area,hint)
+  let timer,code='',pending=false,previous=new Set()
+  function clearInvite(){
+    clearInterval(timer);code='';area.replaceChildren();add.hidden=false
+  }
+  $('sheet').addEventListener('close',clearInvite,{once:true})
+  function render({devices,limit}){
+    if(!panel.isConnected)return
+    if(code&&devices.some(d=>!previous.has(d.id))){
+      clearInvite();toast('新设备已连接')
+    }
+    previous=new Set(devices.map(d=>d.id))
+    list.replaceChildren()
+    for(const d of devices){
+      const row=el('div','deviceRow',''),label=el('div','','')
+      const when=new Date(d.added*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})
+      label.append(el('b','','设备 · '+d.id.slice(-4).toUpperCase()),el('small','',(d.online?'在线':'离线')+' · '+when+' 添加'))
+      const remove=el('button','','移除')
+      remove.onclick=async()=>{
+        if(!confirm('移除「'+label.firstChild.textContent+'」？它将立即断开，再次连接需要重新扫码。'))return
+        remove.disabled=true
+        try{render(await ask({op:'deviceRemove',id:d.id}))}
+        catch(e){remove.disabled=false;toast(e.message)}
+      }
+      row.append(label,remove);list.append(row)
+    }
+    add.disabled=devices.length>=limit
+    if(!code)hint.textContent=add.disabled?'已达设备上限，请先移除旧设备。':'已关联 '+devices.length+' / '+limit+' 台设备'
+  }
+  add.disabled=true
+  try{render(await ask({op:'devices'}))}catch(e){hint.textContent=e.message;return}
+  add.onclick=async()=>{
+    add.disabled=true
+    try{
+      const result=await ask({op:'deviceInvite'})
+      if(!panel.isConnected||!$('sheet').open)return
+      code=result.code
+      const canvas=el('canvas','deviceQR',''),matrix=result.matrix
+      canvas.setAttribute('aria-label','一次性设备配对二维码')
+      canvas.width=canvas.height=matrix.length*8
+      const ctx=canvas.getContext('2d')
+      ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#000'
+      matrix.forEach((row,y)=>[...row].forEach((bit,x)=>{if(bit==='1')ctx.fillRect(x*8,y*8,8,8)}))
+      const copy=el('button','solid','复制一次性连接码')
+      copy.onclick=async()=>{
+        if(!code)return
+        try{await navigator.clipboard.writeText(code);copy.textContent='已复制，在平板网页粘贴即可'}
+        catch{prompt('请复制连接码，只在自己的平板上使用。',code)}
+      }
+      area.append(el('p','modelNote','用自己的平板相机扫码，再点「连接此设备」。请勿转发或截图。'),canvas,copy)
+      add.hidden=true;hint.textContent='仅限使用一次，2 分钟内有效。'
+      const deadline=Date.now()+120000
+      timer=setInterval(async()=>{
+        if(!panel.isConnected||Date.now()>=deadline){clearInvite();hint.textContent='连接码已过期，请重新生成。';return}
+        if(pending||document.hidden)return
+        pending=true
+        try{render(await ask({op:'devices'}))}catch{}finally{pending=false}
+      },2500)
+    }catch(e){hint.textContent=e.message}finally{add.disabled=false}
+  }
+}
 $('drawerDiagnostics').onclick=openDrawerDiagnostics
 $('drawerGuide').onclick=()=>{
   const body=sheet('使用说明'),list=el('div','drawerDiagnostics','')
@@ -87,15 +167,28 @@ $('drawerGuide').onclick=()=>{
   body.append(list)
 }
 $('drawerReload').onclick=()=>{closeDrawer();setTimeout(()=>location.reload(),230)}
-$('drawerAbout').onclick=()=>{const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','手机端 v0.5.9'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
+$('drawerAbout').onclick=()=>{const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','网页版 71'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
 function setPalette(choice){
+  savedPalette=choice
   const name=paintPalette(choice)
-  $('palette').setAttribute('aria-label','配色设置，当前为'+paletteNames[name])
+  $('drawerAppearance').setAttribute('aria-label','外观配色，当前为'+paletteNames[name])
   for(const b of document.querySelectorAll('.paletteOption'))b.setAttribute('aria-pressed',String(b.dataset.choice===name))
 }
 setPalette(savedPalette)
-window.addEventListener('storage',e=>{if(e.key===paletteKey)setPalette(e.newValue)})
-$('palette').onclick=()=>{
+// This preference affects presentation only. Keep the previous color choice and pairing.
+function applyUIStyle(mode){
+  uiStyle=mode==='classic'?'classic':'glass'
+  setPalette(savedPalette)
+  for(const b of document.querySelectorAll('.uiStyleChoice'))b.setAttribute('aria-pressed',String(b.dataset.ui===uiStyle))
+  syncDrawer()
+  if(activeView==='chat')resize()
+  scheduleLayout()
+}
+window.addEventListener('storage',e=>{
+  if(e.key===paletteKey){setPalette(e.newValue);syncDrawer()}
+  if(e.key===uiStyleKey)applyUIStyle(e.newValue)
+})
+$('drawerAppearance').onclick=()=>{
   const body=sheet('配色设置')
   const group=el('div','paletteChoices','')
   const note=el('p','','云白始终保持浅色，其他配色跟随系统。')
@@ -115,7 +208,20 @@ $('palette').onclick=()=>{
     }
     group.append(option)
   }
-  body.append(group,note)
+  const styles=el('div','uiStyleSwitch','')
+  styles.setAttribute('role','group');styles.setAttribute('aria-label','界面样式')
+  for(const [mode,title] of [['glass','液态玻璃'],['classic','经典界面']]){
+    const button=el('button','uiStyleChoice',title)
+    button.type='button';button.dataset.ui=mode
+    button.setAttribute('aria-pressed',String(mode===uiStyle))
+    button.onclick=()=>{
+      applyUIStyle(mode)
+      try{localStorage.setItem(uiStyleKey,mode)}
+      catch{note.textContent='已切换界面。当前浏览器未允许保存外观偏好。'}
+    }
+    styles.append(button)
+  }
+  body.append(styles,group,note)
 }
 const drafts=new Map()
 const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -129,7 +235,10 @@ function enter(node,dx=0,dy=0,ms=218){
 function show(name,fromSwipe=false){
   const prev=activeView
   if(name!=='home'&&drawerOpen)closeDrawer()
-  if(name!=='chat')stopThinkingClock()
+  if(name!=='chat'){
+    stopThinkingClock()
+    if(prev==='chat'){clearReplyMedia();lastHash=''}
+  }
   resetEdge()
   if(prev!=='chat'&&name==='chat')rememberChat()
   if(prev==='chat'&&name!=='chat')leaveChatEntry()
@@ -138,6 +247,7 @@ function show(name,fromSwipe=false){
   for(const id of ['gate','home','chat'])$(id).hidden=name!==id
   $('shell').dataset.view=name
   $('brand').hidden=name==='chat'
+  $('brand').disabled=name!=='home'
   $('back').hidden=$('title').hidden=name!=='chat'
   expandTools(false)
   if(name==='chat'){
@@ -200,7 +310,7 @@ function layout(){
   if(zoomed)return
   const height=Math.round(vv?.height||innerHeight), width=Math.round(vv?.width||innerWidth)
   if(!height||!width)return
-  const focused=document.activeElement===composer
+  const focused=document.activeElement===composer||document.activeElement?.classList.contains('choiceText')
   if(Math.abs(width-baseWidth)>48){baseline=0;baseWidth=width}
   if(!focused&&!keyboard)baseline=height
   baseline=Math.max(baseline,height,innerHeight)
@@ -411,6 +521,7 @@ function groupNode(key,type,label,click=null,open=true){
   if(!node){
     node=el(click?'button':type==='groupTitle'?'h2':'p',type,'')
     if(click)node.type='button'
+    if(type==='groupTitle')node.dataset.group=key.startsWith('section:')?'section':key
     if(type==='projectRow')node.append(glyph('M3 16V6a2 2 0 0 1 2-2h4l2.5 2.5H19a2 2 0 0 1 2 2V10M3 18l2.2-7.1a1 1 0 0 1 1-.7h15a.8.8 0 0 1 .8 1l-2.1 7.1a2 2 0 0 1-2 1.5H5a2 2 0 0 1-2-1.8Z'))
     node.append(el('span','groupName',''))
     if(click&&type!=='moreRows')node.append(glyph(rowIcons.chevron))
@@ -483,18 +594,31 @@ function renderList(data){
   $('list').removeAttribute('aria-busy')
 }
 let pressed=null,touchRow=null,clickGuard=null,holdTimer=0,holdTriggered=false
+// A compatibility click after a long press may land on the new backdrop, an
+// action, or the original row. A fresh input must work immediately, even if
+// the previous finger stayed down for several seconds.
+let guardHoldClick=false
+for(const type of ['pointerdown','touchstart','keydown']){
+  document.addEventListener(type,()=>{guardHoldClick=false},{capture:true,passive:true})
+}
+document.addEventListener('click',e=>{
+  if(!guardHoldClick||!e.detail||!e.target.closest('#sheet,#list'))return
+  e.preventDefault();e.stopImmediatePropagation()
+},true)
+list.addEventListener('contextmenu',e=>{
+  if(e.target.closest('.thread')&&(touchRow||guardHoldClick))e.preventDefault()
+})
 // A tap that stops inertial scrolling may never synthesize "click" on mobile.
 list.addEventListener('touchstart',e=>{
   clickGuard=null
   clearTimeout(holdTimer);holdTimer=0;holdTriggered=false
   const row=e.target.closest('.thread'),p=e.touches[0]
-  if(row){
+  if(row&&e.touches.length===1){
     clearTimeout(releaseTimer);holding=true
     holdTimer=setTimeout(()=>{
-      if(!touchRow||moved(touchRow,p)||activeView!=='home'||busy)return
-      holdTriggered=true
+      if(!touchRow||moved(touchRow,p)||activeView!=='home'||busy||!paired||drawerOpen||$('sheet').open)return
+      holdTriggered=true;guardHoldClick=true;drawerTouch=null
       if(navigator.vibrate)navigator.vibrate(18)
-      clickGuard={row:touchRow.row,until:performance.now()+700}
       openThreadMenu(touchRow.row.dataset.id,{x:touchRow.x,y:touchRow.y})
     },520)
   }
@@ -511,7 +635,11 @@ list.addEventListener('touchend',e=>{
   const t=touchRow,p=e.changedTouches[0];touchRow=null
   clearTimeout(holdTimer);holdTimer=0
   finishPress()
-  if(holdTriggered){holdTriggered=false;return}
+  if(holdTriggered){
+    holdTriggered=false
+    if(e.cancelable)e.preventDefault()
+    return
+  }
   if(!t||e.touches.length||moved(t,p)||performance.now()-t.time>580){
     const row=e.target.closest('.thread')
     if(row)clickGuard={row,until:performance.now()+410}
@@ -591,6 +719,7 @@ function drawFiles(){
   const bar=$('attachments');bar.replaceChildren();bar.hidden=!chosen().length
   for(const f of chosen()){
     const b=el('button','','');b.type='button';b.disabled=busy
+    b.dataset.icon=f.type.startsWith('image/')?'photo':'file'
     b.append(el('span','',f.name),document.createTextNode('  '+sizeLabel(f.size)+'  ×'))
     b.setAttribute('aria-label','移除 '+f.name)
     b.onclick=()=>{if(!busy){picks.set(current,chosen().filter(x=>x!==f));drawFiles();updateInput()}}
@@ -608,26 +737,45 @@ function encodeFile(b){
   for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode(...b.subarray(i,i+8192))
   return btoa(s)
 }
+// ask() serializes encryption and WebSocket writes. Reserve each offset and
+// enqueue its request synchronously, without waiting a full RTT per chunk.
+async function transferWindow(size,step,width,send){
+  let next=0,failure
+  async function worker(){
+    while(!failure&&next<size){
+      const offset=next;next+=step
+      try{await send(offset)}catch(e){failure??=e}
+    }
+  }
+  await Promise.all(Array.from({length:Math.min(width,Math.ceil(size/step))},worker))
+  if(failure)throw failure
+}
 async function transfer(id,files,keys){
   const total=files.reduce((a,b)=>a+b.size,0)
+  const session=ws
   let sent=0
   for(const f of files){
     progress('正在上传 '+f.name)
+    const bytes=new Uint8Array(await f.arrayBuffer())
+    if(session!==ws||!paired)throw Error('连接已变化，请重新发送。')
     const {key}=await ask({op:'uploadStart',id,name:f.name,size:f.size})
     if(!key)throw Error('电脑端需要升级后才能发送附件。')
     keys.push(key)
-    for(let i=0;i<f.size;i+=49152){
-      const part=new Uint8Array(await f.slice(i,i+49152).arrayBuffer())
+    await transferWindow(f.size,49152,10,async i=>{
+      if(session!==ws||!paired)throw Error('连接已变化，请重新发送。')
+      const part=bytes.subarray(i,i+49152)
       const r=await ask({op:'uploadChunk',id,key,offset:i,data:encodeFile(part)})
       if(r.offset!==i+part.length)throw Error('传输中断，请重新发送。')
       sent+=part.length;progress('上传中 · '+Math.round(sent/total*100)+'%')
-    }
+    })
   }
 }
 function sheet(title){
   resetSheetDrag()
   expandTools(false)
-  $('sheet').classList.remove('modelSheet')
+  $('sheet').classList.remove('modelSheet','threadMenuSheet')
+  $('sheet').style.left='';$('sheet').style.top=''
+  $('sheet').scrollTop=0
   if(downloadURL){URL.revokeObjectURL(downloadURL);downloadURL=''}
   $('sheetTitle').textContent=title
   const body=$('sheetBody');body.replaceChildren()
@@ -640,15 +788,15 @@ function dismissSheet(){
 }
 function threadActionButton(label,action,options={}){
   const b=el('button','threadAction '+(options.danger?'danger':''),label)
-  b.type='button'
+  b.type='button';b.dataset.action=action
   if(options.hint)b.append(el('small','',options.hint))
-  b.onclick=()=>runThreadAction(action,options)
+  b.onclick=()=>runThreadAction(action,options,b)
   return b
 }
 function placeThreadMenu(point={}){
   const panel=$('sheet')
   if(!panel.open||!panel.classList.contains('threadMenuSheet'))return
-  const r=panel.getBoundingClientRect(),gap=10
+  const r={width:panel.offsetWidth,height:panel.offsetHeight},gap=10
   const x=Number.isFinite(point.x)?point.x:innerWidth/2
   const y=Number.isFinite(point.y)?point.y:innerHeight/2
   const left=Math.max(12,Math.min(innerWidth-r.width-12,x-r.width/2))
@@ -660,7 +808,7 @@ function openThreadMenu(id,point={}){
   if(!paired||busy)return
   const t=rowsData.find(row=>row.id===id)
   if(!t)return
-  const body=sheet('')
+  const body=sheet(t.title||'新对话')
   $('sheet').classList.add('threadMenuSheet')
   body.append(threadActionButton(t.pinned?'取消置顶':'置顶',t.pinned?'unpin':'pin'))
   body.append(threadActionButton('重命名','rename'))
@@ -682,21 +830,29 @@ function openProjectMenu(id){
   body.append(list)
   for(const button of list.children)button.dataset.threadId=id
 }
-async function runThreadAction(action,options={}){
-  const id=options.threadId||document.querySelector('#sheetBody .threadAction')?.dataset.threadId
+async function runThreadAction(action,options,button){
+  const id=button.dataset.threadId
   if(!id)return
-  if(action==='moveProject'){openProjectMenu(id);return}
+  if(action==='moveProject'&&!Object.hasOwn(options,'projectId')){openProjectMenu(id);return}
   if(action==='rename'){
     const t=rowsData.find(row=>row.id===id),name=window.prompt('新的对话名称',t?.title||'')
     if(name===null)return
     options={...options,name}
   }
   if(action==='delete'&&!window.confirm('删除后电脑端和手机端都会移除这条对话，确定继续吗？'))return
-  const button=document.activeElement
-  if(button?.classList.contains('threadAction'))button.disabled=true
+  const controls=$('sheetBody').querySelectorAll('.threadAction')
+  for(const control of controls)control.disabled=true
   try{
     const result=await ask({op:'threadAction',id,action,confirm:action==='delete',name:options.name,projectId:options.projectId,readVersion:options.readVersion})
+    if(action==='markUnread'){
+      const row=rowsData.find(t=>t.id===id)
+      if(row?.target){
+        seenReplies.set(row.target,{turn:row.published,pending:true})
+        saveReceipts()
+      }
+    }
     if(result?.threads)renderList(result)
+    if(!button.isConnected||!$('sheet').open)return
     dismissSheet()
     if(action==='fork'&&result?.forkedId){toast('已创建分叉对话');openChat(result.forkedId)}
     else if(action==='delete')toast('对话已删除')
@@ -705,7 +861,7 @@ async function runThreadAction(action,options={}){
     else if(action==='rename')toast('名称已更新')
     else if(action==='moveProject')toast('项目已更新')
     else if(action==='markUnread')toast('已标记为未读')
-  }catch(e){toast(e.message);if(button)button.disabled=false}
+  }catch(e){toast(e.message);for(const control of controls)control.disabled=false}
 }
 const panel=$('sheet')
 let sheetDrag=null,sheetTimer=0
@@ -757,7 +913,8 @@ $('dismiss').onclick=dismissSheet
 $('sheet').addEventListener('click',e=>{
   if(e.target!==$('sheet'))return
   const r=e.target.getBoundingClientRect()
-  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dismissSheet()
+  const backdrop=document.documentElement.dataset.ui==='glass'&&!panel.classList.contains('threadMenuSheet')
+  if(backdrop||e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dismissSheet()
 })
 $('sheet').addEventListener('cancel',e=>{e.preventDefault();dismissSheet()})
 $('sheet').onclose=()=>{if($('sheet').open)return;$('sheet').classList.remove('modelSheet','threadMenuSheet');$('sheet').style.left='';$('sheet').style.top='';if(downloadURL)URL.revokeObjectURL(downloadURL);downloadURL='';$('sheetBody').replaceChildren()}
@@ -853,38 +1010,170 @@ $('outputs').onclick=()=>{
   const body=sheet('对话文件')
   for(const f of snapshot.files||[]){
     const b=el('button','resultFile','')
+    b.dataset.icon=/\.(png|jpe?g|webp|gif)$/i.test(f.name)?'photo':'file'
     b.append(el('span','fileName',f.name),el('small','',sizeLabel(f.size)))
     b.onclick=()=>preview(f,current);body.append(b)
   }
 }
+const imageKinds=new Set(['image/jpeg','image/png','image/webp','image/gif'])
+const fileKinds={pdf:'application/pdf',zip:'application/zip',docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',pptx:'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  heic:'image/heic',heif:'image/heif',mp3:'audio/mpeg',wav:'audio/wav',m4a:'audio/mp4'}
+const inlineImages=new Map()
+let imageQueue=[],imageJobs=0
+function clearReplyMedia(keep=new Set(),disconnect=true){
+  for(const [key,entry] of inlineImages)if(!keep.has(key)){
+    if(entry.url)URL.revokeObjectURL(entry.url)
+    inlineImages.delete(key)
+  }
+  imageQueue=imageQueue.filter(card=>card.isConnected&&keep.has(card.file.key))
+  if(disconnect&&!keep.size)imageObserver?.disconnect()
+}
+async function readOutput(file,id,active,progress=()=>{}){
+  const session=ws,step=262144,size=file.size
+  if(!Number.isSafeInteger(size)||size<0||size>64*1024*1024)throw Error('文件过大，请在电脑端打开。')
+  let received=0,kind=''
+  const parts=[]
+  await transferWindow(Math.max(1,size),step,3,async offset=>{
+    if(!active()||current!==id||!paired||session!==ws)throw Error('连接已变化，点按重试。')
+    const r=await ask({op:'download',key:file.key,id,offset})
+    if(!active()||current!==id||session!==ws)throw Error('已停止读取。')
+    if(r.offset!==offset||r.size!==size)throw Error('文件已变更，请刷新。')
+    if(!offset)kind=r.kind
+    const binary=atob(r.data)
+    if(binary.length!==Math.min(step,size-offset))throw Error('文件传输中断。')
+    const bytes=new Uint8Array(binary.length)
+    for(let j=0;j<binary.length;j++)bytes[j]=binary.charCodeAt(j)
+    parts[offset/step]=bytes
+    received+=bytes.length;progress(Math.round(received/Math.max(1,size)*100))
+  })
+  const type=imageKinds.has(kind)||kind==='text/plain'||kind==='application/pdf'?kind:
+    fileKinds[file.name.split('.').pop().toLowerCase()]||'application/octet-stream'
+  return new File(parts,file.name,{type})
+}
+function inlineSource(file,id){
+  let entry=inlineImages.get(file.key)
+  if(!entry){
+    entry={};inlineImages.set(file.key,entry)
+    const active=()=>inlineImages.get(file.key)===entry&&current===id&&activeView==='chat'
+    entry.ready=readOutput(file,id,active).then(data=>{
+      if(!active())throw Error('已停止预览。')
+      if(imageKinds.has(data.type))entry.url=URL.createObjectURL(data)
+      return data
+    }).catch(e=>{if(active())inlineImages.delete(file.key);throw e})
+  }
+  return entry
+}
+function pumpImages(){
+  while(imageJobs<2&&imageQueue.length){
+    const card=imageQueue.shift()
+    if(!card.nearby||!card.isConnected||card.thread!==current||activeView!=='chat')continue
+    const info=card.querySelector('small:last-child'),img=card.querySelector('img')
+    info.textContent='加载中…';imageJobs++
+    const entry=inlineSource(card.file,current)
+    entry.ready.then(()=>{
+      if(!card.nearby||!card.isConnected||card.thread!==current)return
+      if(!entry.url)throw Error()
+      img.onerror=()=>{img.hidden=true;info.textContent='点按下载'}
+      img.src=entry.url;img.hidden=false;info.textContent='查看原图'
+    }).catch(()=>{info.textContent='点按查看'}).finally(()=>{imageJobs--;pumpImages()})
+  }
+}
+const imageObserver=window.IntersectionObserver?new IntersectionObserver(entries=>{
+  for(const e of entries){
+    const card=e.target
+    card.nearby=e.isIntersecting
+    if(e.isIntersecting){
+      if(!imageQueue.includes(card))imageQueue.push(card)
+    }else{
+      const img=card.querySelector('img')
+      img.hidden=true;img.removeAttribute('src')
+    }
+  }
+  // Release offscreen originals and decoded pixels on long, image-heavy threads.
+  const visible=new Set(Array.from($('entries').querySelectorAll('.replyFile')).filter(c=>c.nearby).map(c=>c.file.key))
+  if(inlineImages.size>5)clearReplyMedia(visible,false)
+  pumpImages()
+},{root:messages,rootMargin:'100px 0px'}):null
+function outputCard(file,id){
+  const card=el('button','replyFile',''),image=/\.(png|jpe?g|webp|gif)$/i.test(file.name)
+  card.type='button';card.file=file;card.thread=id
+  card.setAttribute('aria-label','预览和保存 '+file.name)
+  if(image&&file.size<=8*1024*1024&&imageObserver){
+    const img=el('img','','');img.alt=file.name;img.hidden=true;img.decoding='async'
+    const frame=el('span','replyFrame','')
+    frame.append(img);card.append(frame);imageObserver.observe(card)
+  }
+  const meta=el('span','replyMeta','')
+  meta.append(glyph(image?'M3 4h18v16H3zM3 16l6-6 5 5 3-3 4 4M15 8h1':'M5 3h9l5 5v13H5zM14 3v6h5M8 13h8M8 17h6'),
+    el('span','',file.name),el('small','',sizeLabel(file.size)),el('small','',image?'查看原图':'预览 / 保存'))
+  card.append(meta);card.onclick=()=>preview(file,id)
+  return card
+}
+function appendReply(part,text,m,t){
+  if(m.role!=='bot'||!t.files?.length){part.append(text);return}
+  const refs=new Map((m.fileRefs||[]).map(r=>[r.link,r.key]))
+  let pos=0
+  for(const match of text.matchAll(/!?\[[^\]\n]{0,250}\]\((<[^>\n]{1,700}>|(?:[^()\n]|\([^()\n]{0,200}\)){1,700})\)/g)){
+    let file=t.files.find(f=>f.key===refs.get(match[0]))
+    // Legacy relays only return names. Never guess between duplicate names.
+    if(!file&&t.legacyFiles&&!match[1].includes('://')){
+      try{
+        const name=decodeURIComponent(match[1].replace(/^<|>$/g,'')).split(/[\\/]/).pop()
+        const matches=t.files.filter(f=>f.name===name)
+        if(matches.length===1)file=matches[0]
+      }catch{}
+    }
+    if(!file)continue
+    part.append(text.slice(pos,match.index),outputCard(file,t.id))
+    pos=match.index+match[0].length
+  }
+  part.append(text.slice(pos))
+}
+function saveControls(body,data,heading){
+  const image=imageKinds.has(data.type),payload={files:[data]}
+  let share=false
+  try{share=!!navigator.share&&navigator.canShare?.(payload)}catch{}
+  const actions=el('div','saveActions','')
+  if(share){
+    const button=el('button','solid',image?'保存图片 / 分享':'存储到文件 / 分享')
+    button.type='button'
+    button.onclick=async()=>{
+      try{await navigator.share(payload)}
+      catch(e){if(e.name!=='AbortError')heading.textContent='系统分享不可用，请点下载。'}
+    }
+    actions.append(button)
+  }
+  const save=el('a',share?'saveDirect':'solid',image?'下载原图':'下载文件')
+  save.href=downloadURL;save.download=data.name
+  actions.append(save);body.append(actions)
+  if(image)body.append(el('p','modelNote',share?'在分享菜单中选择「存储图像」，也可以长按图片保存。':'长按图片可打开系统菜单，或下载原图。'))
+}
 async function preview(file,id){
   const body=sheet(file.name),heading=el('p','','正在读取…')
+  const active=()=>heading.isConnected&&$('sheet').open&&id===current
   body.append(heading)
   try{
-    let offset=0,kind,parts=[]
-    do{
-      const r=await ask({op:'download',key:file.key,id,offset})
-      if(!heading.isConnected||!$('sheet').open)return
-      if(r.offset!==offset||r.size!==file.size||r.size>12582912)throw Error('文件已变更，请刷新。')
-      if(!offset)kind=r.kind
-      const bytes=Uint8Array.from(atob(r.data),c=>c.charCodeAt(0))
-      if(!bytes.length&&file.size)throw Error('文件传输中断。')
-      parts.push(bytes);offset+=bytes.length;heading.textContent='读取中 '+Math.round(offset/Math.max(file.size,1)*100)+'%'
-    }while(offset<file.size)
-    const blob=new Blob(parts,{type:kind})
-    downloadURL=URL.createObjectURL(blob)
+    const data=await (inlineImages.get(file.key)?.ready||readOutput(file,id,active,n=>heading.textContent='读取中 '+n+'%'))
+    if(!active())return
+    downloadURL=URL.createObjectURL(data)
     heading.textContent=sizeLabel(file.size)
-    if(['image/jpeg','image/png','image/webp','image/gif'].includes(kind)){
-      const img=el('img','','');img.alt=file.name;img.src=downloadURL;body.append(img)
-    }else if(kind==='text/plain'){
-      const text=await blob.slice(0,200000).text()
-      if(!heading.isConnected)return
+    if(imageKinds.has(data.type)){
+      const img=el('img','originalImage','');img.alt=file.name;img.src=downloadURL;body.append(img)
+      img.onerror=()=>{img.remove();heading.textContent='无法预览，可以下载原图。'}
+    }else if(data.type==='text/plain'){
+      const text=await data.slice(0,200000).text()
+      if(!active())return
       body.append(el('pre','',text+(file.size>200000?'\n…仅预览前 200 KB':'')))
-    }else if(kind==='application/pdf'){
+    }else if(data.type==='application/pdf'){
       const open=el('a','solid','打开 PDF 预览');open.href=downloadURL;open.target='_blank';open.rel='noopener noreferrer';body.append(open)
-    }else heading.textContent+=' · 请下载后用本机应用打开'
-    const save=el('a','solid','下载到本机');save.href=downloadURL;save.download=file.name;body.append(save)
-  }catch(e){heading.textContent=e.message}
+    }
+    saveControls(body,data,heading)
+  }catch(e){
+    if(!active())return
+    heading.textContent=e.message
+    const retry=el('button','solid','重新读取');retry.onclick=()=>preview(file,id);body.append(retry)
+  }
 }
 $('stopPC').onclick=()=>{if(snapshot?.sharedTurn&&confirm('确定停止电脑端正在执行的这轮任务？'))act('stopDesktop',{turn:snapshot.sharedTurn})}
 
@@ -969,6 +1258,7 @@ function updateInput(){
   $('stop').disabled=busy||!paired
   $('send').disabled=busy||!paired||!writable||(!$('input').value.trim()&&!chosen().length)
   for(const k of ['pick','chooseModel','modelBadge','moreTools','stopPC','outputs'])$(k).disabled=busy||!paired
+  if(!$('choiceCard').hidden)$('choiceCard').sync?.()
   $('inbox').disabled=busy
   $('back').disabled=busy&&openingId===null
   original.disabled=busy||!paired
@@ -1029,11 +1319,104 @@ function syncThinking(t,working){
   else writeText($('thinkingTime'),'思考中…')
 }
 document.addEventListener('visibilitychange',tickThinking)
+// Answers stay separate from the conversation composer and never auto-submit.
+const choiceDrafts=new Map()
+function choiceDraft(t){
+  const key=t.id+':'+t.choice.key
+  if(!choiceDrafts.has(key)){
+    choiceDrafts.set(key,{page:0,values:t.choice.questions.map(()=>({index:null,text:''})),fold:false})
+    if(choiceDrafts.size>24)choiceDrafts.delete(choiceDrafts.keys().next().value)
+  }
+  return choiceDrafts.get(key)
+}
+function drawChoice(t){
+  const card=$('choiceCard'),g=t.choice
+  if(!g?.questions?.length){
+    if(card.dataset.thread===t.id)choiceDrafts.delete(card.dataset.token)
+    card.hidden=true;card.replaceChildren();card.dataset.stamp='';card.sync=null
+    return
+  }
+  const state=choiceDraft(t),token=t.id+':'+g.key
+  const stamp=JSON.stringify([token,g.mode,state.page,!!g.canQueue,state.fold])
+  if(card.dataset.stamp===stamp)return
+  card.dataset.stamp=stamp;card.dataset.token=token;card.dataset.thread=t.id
+  card.replaceChildren();card.hidden=false
+  if(!state.fold)$('bottom').scrollTop=0
+  card.onpointerdown=e=>{if(e.target.closest('button')&&document.activeElement?.classList.contains('choiceText'))e.preventDefault()}
+  const n=state.page,q=g.questions[n],value=state.values[n],last=n===g.questions.length-1
+  const top=el('button','choiceTop','')
+  top.type='button';top.setAttribute('aria-expanded',String(!state.fold))
+  top.append(el('span','',state.fold?q.title:'等待你回答'),el('small','',(g.questions.length>1?(n+1)+' / '+g.questions.length+'   ':'')+(state.fold?'展开':'收起')))
+  top.onclick=()=>{state.fold=!state.fold;drawChoice(snapshot)}
+  card.append(top)
+  if(state.fold)return
+  const area=el('div','choiceBody',''),question=el('div','choiceTitle',q.title)
+  question.id='choiceTitle';area.append(question)
+  const options=el('div','choiceOptions','')
+  options.setAttribute('role','group');options.setAttribute('aria-labelledby',question.id)
+  area.append(options)
+  const controls=el('div','choiceActions','')
+  const send=el('button','choiceSend solid',!last?'下一题':g.mode==='queue'?'排队发送':g.mode==='followup'?'发送到原对话':'提交回答')
+  send.type='button'
+  let field
+  function markChoice(){
+    Array.from(options.children).forEach((b,i)=>b.setAttribute('aria-pressed',String(value.index===i)))
+    send.disabled=busy||!paired||state.sending||(!Number.isInteger(value.index)&&!value.text.trim())||
+      (last&&g.mode==='queue'&&!g.canQueue)
+  }
+  for(const [i,opt] of q.options.entries()){
+    const btn=el('button','choiceOption','');btn.type='button'
+    const copy=el('span','',opt.label)
+    if(opt.description)copy.append(el('small','',opt.description))
+    btn.append(el('i','',''),copy)
+    btn.onclick=()=>{value.index=i;value.text='';if(field){field.value='';field.blur()}markChoice()}
+    options.append(btn)
+  }
+  if(q.custom){
+    field=el('textarea','choiceText','')
+    field.rows=1;field.maxLength=3000;field.autocomplete='off'
+    field.placeholder=q.options.length?'或输入其他回答':'输入你的回答'
+    field.setAttribute('aria-label',field.placeholder);field.value=value.text
+    field.addEventListener('focus',settleComposer);field.addEventListener('blur',settleComposer)
+    field.onfocus=field.oninput=()=>{value.index=null;value.text=field.value;markChoice()}
+    area.append(field)
+  }
+  if(n){
+    const prev=el('button','choicePrev','上一题');prev.type='button'
+    prev.onclick=()=>{state.page--;drawChoice(snapshot)}
+    controls.append(prev)
+  }
+  const note=el('small','choiceNote',g.mode==='queue'?(g.canQueue?'电脑正占用对话，回答将排队':'暂时无法排队，请在电脑查看'):g.mode==='followup'?'本轮已结束，回答将继续原对话':'')
+  note.setAttribute('role','status')
+  controls.append(note,send);card.append(area,controls)
+  send.onclick=async()=>{
+    if(send.disabled||state.sending||busy||!paired||current!==t.id||snapshot?.choice?.key!==g.key)return
+    if(!last){state.page++;drawChoice(snapshot);return}
+    const answers=state.values.map(v=>Number.isInteger(v.index)?{index:v.index}:{text:v.text.trim()})
+    const session=ws
+    state.sending=true;busy=true;updateInput();note.textContent='正在提交…'
+    try{
+      const result=await ask({op:'answer',id:t.id,key:g.key,mode:g.mode,queue:g.mode==='queue',answers})
+      if(!result?.ok)throw Error('未确认提交，请刷新核对。')
+      choiceDrafts.delete(token)
+      if(session===ws&&current===t.id&&snapshot?.choice?.key===g.key){
+        renderChat({...snapshot,choice:null,draft:undefined,...(result.queued?{state:'queued',queuePreview:result.queuePreview||'已提交回答'}:{})})
+        toast(result.queued?'回答已排队，等待电脑接收':'已提交回答')
+      }
+    }catch(e){if(session===ws&&current===t.id){note.textContent=e.message;toast(e.message)}}
+    finally{
+      state.sending=false
+      if(session===ws||!ws){busy=false;updateInput();refresh();pollInbox()}
+    }
+  }
+  card.sync=()=>{for(const el of card.querySelectorAll('button,textarea'))el.disabled=busy||!paired;markChoice()}
+  markChoice()
+}
 function taskUI(t){
   const pending=t.state==='queued'&&t.queuePreview!==null
-  const working=paired&&!t.approval&&(t.working??['desktop','running','queued'].includes(t.state))
+  const working=paired&&!t.approval&&!t.choice&&(t.working??['desktop','running','queued'].includes(t.state))
   syncThinking(t,working)
-  $('emptyChat').hidden=!!t.items.length||working||pending||!!t.approval
+  $('emptyChat').hidden=!!t.items.length||working||pending||!!t.approval||!!t.choice
   const bar=$('pendingBar')
   bar.hidden=!pending
   if(pending){
@@ -1059,22 +1442,30 @@ function renderChat(t,first=false){
   $('title').firstElementChild.textContent=t.title;$('title').lastElementChild.textContent=subtitle(t)
   original.hidden=!t.originalId
   if(first){atBottom=true;$('jumpEnd').hidden=true;$('bottom').scrollTop=0;$('tools').scrollLeft=0}
-  const previousHash=lastHash,hash=JSON.stringify(t.items)
+  const previousHash=lastHash,hash=JSON.stringify([t.items,t.files])
+  const fileHash=JSON.stringify(t.files||[])
+  t.legacyFiles=!t.items.some(m=>m.fileRefs!==undefined)
   if(first||hash!==lastHash){
     lastHash=hash
     const prior=first?[]:Array.from(log.children)
+    clearReplyMedia(first?new Set():new Set((t.files||[]).map(f=>f.key)))
     if(first)log.replaceChildren()
     for(let i=0;i<t.items.length;i++){
       const m=t.items[i],old=prior[i],cls='msg '+m.role
-      if(old&&old.className===cls&&old.messageText===m.text)continue
-      const part=el('div',cls,'');part.messageText=m.text
+      const refs=m.role==='bot'?(t.legacyFiles?fileHash:JSON.stringify(m.fileRefs)):''
+      if(old&&old.className===cls&&old.messageText===m.text&&old.refs===refs)continue
+      if(old)old.querySelectorAll('.replyFile').forEach(c=>imageObserver?.unobserve(c))
+      const part=el('div',cls,'');part.messageText=m.text;part.refs=refs
       m.text.split(/\x60\x60\x60/).forEach((s,k)=>{
         if(k%2)part.append(el('pre','',s.replace(/^[\w+-]*\n/,'').trimEnd()))
-        else part.append(document.createTextNode(s))
+        else appendReply(part,s,m,t)
       })
       if(old)old.replaceWith(part);else log.append(part)
     }
-    while(log.children.length>t.items.length)log.lastElementChild.remove()
+    while(log.children.length>t.items.length){
+      log.lastElementChild.querySelectorAll('.replyFile').forEach(c=>imageObserver?.unobserve(c))
+      log.lastElementChild.remove()
+    }
   }
   const a=t.approval
   $('permission').hidden=!a
@@ -1087,6 +1478,7 @@ function renderChat(t,first=false){
     $('allow').textContent=a.kind==='本轮权限'?'允许本轮':'允许这次'
   }
   drawInbox(inboxItems)
+  drawChoice(t)
   taskUI(t)
   updateInput()
   if(atBottom&&(first||hash!==previousHash||prevState!==t.state)){messages.scrollTop=messages.scrollHeight;$('jumpEnd').hidden=true}
@@ -1314,7 +1706,7 @@ let lastURL='',candidate='',nextRead=0,latest=0,fetchError='',refreshAddress=fal
 const validRelay=url=>typeof url==='string'&&/^https:\/\/[a-z0-9-]{1,63}\.trycloudflare\.com$/.test(url)
 function resetAddress(){
   lastURL=candidate=fetchError='';refreshAddress=false
-  latest=nextRead=blockedUntil=limitedAttempts=0
+  latest=nextRead=blockedUntil=limitedAttempts=lookupFailures=0
   clearTimeout(retryTimer)
 }
 const standalone=!!navigator.standalone||matchMedia('(display-mode: standalone)').matches
@@ -1325,7 +1717,7 @@ const chatPage=$('chat')
 shell.classList.toggle('installed',standalone)
 let edgeTipShown=false
 function edgeTip(){
-  if(!standalone||edgeTipShown||!$('toast').hidden||snapshot?.approval||$('sheet').open)return
+  if(!standalone||edgeTipShown||!$('toast').hidden||snapshot?.approval||snapshot?.choice||$('sheet').open)return
   edgeTipShown=true
   try{
     if(localStorage.getItem('pocket-edge-tip-37'))return
@@ -1474,7 +1866,7 @@ function showJoin(message=''){
   resetAddress();userClosed=true;ticket=null;raw='';gist=''
   $('joinHome').hidden=false;$('joinNow').disabled=false
   status('未配对')
-  gate(message?'连接码不可用':'连接你的电脑',message||(standalone?'主屏幕首次使用需要授权，Safari 会保持配对。':'首次使用请扫描电脑上的配对二维码。'))
+  gate(message?'连接码不可用':'连接你的电脑',message||(standalone?'此主屏幕应用里没有配对记录。如果 Safari 还能连接，请在它的侧边栏点「连接本机主屏幕」。':'这个浏览器里没有配对记录。已配对过请先从原来的主屏幕图标或浏览器打开。首次使用请扫描电脑配对码。'))
 }
 $('joinNow').onpointerdown=e=>e.preventDefault()
 $('joinHome').onsubmit=e=>{
@@ -1482,9 +1874,9 @@ $('joinHome').onsubmit=e=>{
   if(paired||connecting||record||!isPages||ws&&ws.readyState<=1)return
   const source=$('homeCode').value.trim()
   $('homeCode').value=''
-  const m=/^PC34\.([a-z0-9-]{1,63})\.([a-zA-Z0-9_-]{43})$/.exec(source)
-  if(!m){showJoin('请粘贴从 Safari 复制的完整连接码。');return}
-  ticket={target:'https://'+m[1]+'.trycloudflare.com',secret:m[2]}
+  const m=/^PC3([45])\.([a-z0-9-]{1,63})\.([a-zA-Z0-9_-]{43})$/.exec(source)
+  if(!m){showJoin('请粘贴主设备生成的完整连接码。');return}
+  ticket={target:'https://'+m[2]+'.trycloudflare.com',secret:m[3],device:m[1]==='5'}
   $('homeCode').blur();$('joinNow').disabled=true;$('joinHome').hidden=true
   userClosed=false;connect()
 }
@@ -1493,7 +1885,7 @@ $('shareHome').onclick=async()=>{
   const body=sheet('连接主屏幕')
   const explanation=el('p','','只在你自己的主屏幕应用里粘贴。拿到此码的人可以控制电脑，请勿转发或截图。两分钟内有效，只能用一次。')
   const create=el('button','solid','生成一次性连接码')
-  const help=el('p','','复制后，从主屏幕打开 Pocket Codex，粘贴并点「连接主屏幕」。')
+  const help=el('p','','复制后，从主屏幕打开 Pocket Codex，粘贴并点「连接此设备」。')
   body.append(explanation,create,help)
   create.onclick=async()=>{
     create.disabled=true
@@ -1527,7 +1919,7 @@ function drawInbox(rows){
   const other=rows.filter(r=>r.id!==(openingId||current))
   const btn=$('inbox')
   btn.hidden=!paired||activeView==='gate'||!other.length
-  btn.textContent=other.length?'待审批 '+other.length+' · '+other[0].title+' ›':''
+  btn.textContent=other.length?(other[0].kind==='question'?'待回答 ':'待审批 ')+other.length+' · '+other[0].title+' ›':''
   btn.disabled=busy
 }
 $('inbox').onclick=()=>{
@@ -1593,10 +1985,11 @@ async function pollInbox(){
   inboxBusy=true
   const session=ws
   try{
-    const {pending,notice}=await ask({op:'approvals',pushVersion:51,surface:homeSlot?'home':'browser',
+    const {pending,notice,questions=[]}=await ask({op:'approvals',pushVersion:51,surface:homeSlot?'home':'browser',
       permission:window.Notification?.permission||'unknown',shown:shownReceipt,...phonePush})
     if(session!==ws||!paired||!Array.isArray(pending))return
-    drawInbox(pending)
+    drawInbox([...pending,...questions])
+    if(current&&(questions.find(q=>q.id===current)?.key||'')!==(snapshot?.choice?.key||''))refresh()
     replyBanner(notice)
     if(current&&(pending.find(r=>r.id===current)?.key||'')!==(snapshot?.approval?.key||''))refresh()
   }catch{}finally{inboxBusy=false}
@@ -1614,29 +2007,38 @@ async function boxKey(b){
 function dbOp(action,value){
   return new Promise((resolve,reject)=>{
     const opening=indexedDB.open('pocket-codex-v3:'+pageURL,1)
+    let abandoned=false
+    const timer=action==='get'?setTimeout(()=>{
+      abandoned=true;reject(Error('读取配对超时'))
+    },3500):0
+    function fail(error){clearTimeout(timer);reject(error)}
     opening.onupgradeneeded=()=>opening.result.createObjectStore('pair')
-    opening.onerror=()=>reject(opening.error)
+    opening.onerror=()=>fail(opening.error)
     opening.onsuccess=()=>{
-      const db=opening.result,tx=db.transaction('pair',action==='get'?'readonly':'readwrite'),s=tx.objectStore('pair')
-      let r
+      const db=opening.result
+      if(abandoned){db.close();return}
+      db.onversionchange=()=>db.close()
+      let tx,r
       try{
+        tx=db.transaction('pair',action==='get'?'readonly':'readwrite')
+        const s=tx.objectStore('pair')
         if(action==='update'){
           // A delayed write must never restore a removed or replaced pairing.
           r=s.get('device')
           r.onsuccess=()=>{
             const saved=r.result
-            if(saved&&saved.gist===value.gist&&saved.until===value.until&&(saved.latest||0)<=value.latest){
+            if(saved&&(saved.deviceId||'')===(value.deviceId||'')&&saved.gist===value.gist&&saved.until===value.until&&(saved.latest||0)<=value.latest){
               s.put({...saved,latest:value.latest,relay:value.relay},'device')
             }
           }
         }else r=action==='get'?s.get('device'):action==='del'?s.delete('device'):s.put(value,'device')
-      }catch(e){db.close();reject(e);return}
-      tx.oncomplete=()=>{db.close();resolve(r.result)}
-      tx.onabort=()=>{db.close();reject(tx.error)}
+      }catch(e){db.close();fail(e);return}
+      tx.oncomplete=()=>{db.close();clearTimeout(timer);resolve(r.result)}
+      tx.onabort=()=>{db.close();fail(tx.error)}
     }
   })
 }
-// Separate local cache key. Never put a tunnel address in localStorage or a URL fragment.
+// Persist the relay only as encrypted data. One-time scan fragments are stripped at startup.
 function relayParams(pair,iv){
   return {name:'AES-GCM',iv,additionalData:encoder.encode(['relay-v1',pageURL,pair.gist,pair.until,pair.latest].join('|'))}
 }
@@ -1664,18 +2066,21 @@ async function saveRelay(pair,url){
 async function remember(info){
   if(!isPages||!gist||!validKey(info.issued)||!Number.isSafeInteger(info.until))throw Error('无效配对')
   const b=bytes(info.issued)
-  record={key:await aes(b,['encrypt','decrypt']),box:await boxKey(b),gist,until:info.until,latest:0,homeSlot}
+  if(info.deviceId&&!validKey(info.discoveryKey))throw Error('设备地址无效')
+  const box=info.deviceId?await aes(bytes(info.discoveryKey),['decrypt']):await boxKey(b)
+  record={key:await aes(b,['encrypt','decrypt']),box,gist,until:info.until,latest:0,homeSlot,deviceId:info.deviceId||''}
   raw='';resetAddress()
   let saved=false
   try{
     await dbOp('set',record);saved=true
-    toast(info.joinGist?'主屏幕已连接，沿用原配对有效期。':'已配对 30 天。下次直接打开这个固定网址。')
+    toast(info.deviceId?'设备已连接，下次直接打开这个网址即可。':info.joinGist?'主屏幕已连接，沿用原配对有效期。':'已配对 30 天。下次直接打开这个固定网址。')
     if(navigator.storage?.persist)navigator.storage.persist().catch(()=>{})
   }catch{$('saveTip').textContent=info.joinGist?'主屏幕无法保存配对。请检查存储空间，重开后从 Safari 重新授权。':'浏览器未保存凭据。请使用普通浏览模式，在电脑上撤销后重新配对。'}
   if(info.joinGist&&saved)$('saveTip').textContent='主屏幕已连接，原配对有效期内可直接打开。'
+  if(info.deviceId)$('saveTip').textContent=saved?'设备已关联，配对有效期与主设备相同。':'配对未保存，请使用普通浏览模式重新连接。'
   $('saveTip').hidden=false
 }
-let blockedUntil=0,limitedAttempts=0
+let blockedUntil=0,limitedAttempts=0,lookupFailures=0
 function addressError(r){
   const now=Date.now(),remaining=r.headers.get('x-ratelimit-remaining')
   const reset=Number(r.headers.get('x-ratelimit-reset'))*1000
@@ -1696,7 +2101,7 @@ async function discover(box){
     if(lastURL)return lastURL
     throw Error(fetchError||'等待重试，请稍后再试。')
   }
-  candidate='';nextRead=Date.now()+70000
+  candidate=''
   const abort=new AbortController(),to=setTimeout(()=>abort.abort(),12000)
   try{
     const r=await fetch('https://api.github.com/gists/'+gist+'?pc='+Date.now(),{signal:abort.signal,credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store'})
@@ -1719,6 +2124,9 @@ async function discover(box){
     }catch{throw Error('无法验证地址，可能已撤销配对。请确认电脑显示地址已更新。')}
     if(!validRelay(doc.url)||doc.until!==(record?.until||0)||!Number.isSafeInteger(doc.at)||doc.at<Date.now()-31*86400000||doc.at>Date.now()+300000||doc.at<latest)throw Error('地址已过期或不匹配，请检查设备时间和配对。')
     latest=doc.at;candidate=doc.url;fetchError=''
+    // A relay may still be starting when its old address is returned.
+    // Only a completed WebSocket handshake confirms a working route.
+    nextRead=Date.now()+Math.min(70000,5000*2**Math.min(lookupFailures++,4))
     if(record&&(record.latest||0)<latest){
       record.latest=latest;delete record.relay
       if(lastURL!==candidate)lastURL=''
@@ -1726,14 +2134,43 @@ async function discover(box){
     }
     return doc.url
   }catch(e){
+    if(Date.now()>=blockedUntil){
+      nextRead=Date.now()+Math.min(70000,3000*2**Math.min(lookupFailures++,5))
+    }
     fetchError=e.name==='Error'?e.message:'GitHub 暂时不可达，请检查网络。'
     throw Error(fetchError)
   }finally{clearTimeout(to)}
 }
+let readingPair=false,retryPairRead=false
 async function prepare(){
   if(window.top!==window.self){gate('请直接打开网页','此页面不能嵌入其他网站。');return}
   if(isPages&&!scan){
-    try{record=await dbOp('get')}catch{}
+    if(readingPair)return
+    readingPair=true;retryPairRead=false;userClosed=true
+    $('joinHome').hidden=true
+    gate('正在读取配对','正在检查这台设备上的配对记录。')
+    try{
+      try{record=await dbOp('get')}
+      catch{
+        await new Promise(resolve=>setTimeout(resolve,350))
+        record=await dbOp('get')
+      }
+    }catch{
+      retryPairRead=true
+      status('读取失败')
+      gate('暂时无法读取配对','请在原来的浏览器或主屏幕应用中重试。如果仍然失败，请检查是否使用了无痕浏览。无需解除电脑配对。',true)
+      $('retry').textContent='重新读取配对'
+      return
+    }finally{readingPair=false}
+    $('retry').textContent='重新连接'
+    if(/^device=PC35\.[a-z0-9-]{1,63}\.[\w-]{43}$/.test(fragment)){
+      if(!record||record.until*1000<=Date.now()||(record.deviceId&&confirm('此浏览器已关联设备。要更换连接吗？'))){
+        record=null;showJoin();$('homeCode').value=fragment.slice(7)
+        gate('关联这台设备','请确认二维码来自你自己的 Pocket Codex。连接后可查看对话并控制电脑上的 Codex。')
+        return
+      }
+      toast('此浏览器已有配对，保留原连接。')
+    }
     if(record){
       gist=record.gist;latest=record.latest||0;homeSlot=standalone||!!record.homeSlot
       lastURL=await restoreRelay(record)
@@ -1743,6 +2180,7 @@ async function prepare(){
       }
     }
   }
+  userClosed=false
   await connect()
 }
 
@@ -1765,7 +2203,7 @@ $('pushCheck').onclick=async()=>{
 $('pushToggle').onclick=async()=>{
   const btn=$('pushToggle')
   if(!paired||!isPages||!pushAvailable)return
-  btn.disabled=true
+  btn.disabled=true;syncDrawer()
   try{
     if(btn.classList.contains('on')){
       await ask({op:'pushOff'})
@@ -1792,10 +2230,11 @@ $('pushToggle').onclick=async()=>{
     $('pushCheck').hidden=false
     toast('通知将显示任务名和回复预览。可在系统通知设置中隐藏锁屏预览。')
   }catch(e){toast(e.name==='Error'?e.message:'订阅失败，请检查浏览器通知权限和网络。')}
-  finally{btn.disabled=false}
+  finally{btn.disabled=false;syncDrawer()}
 }
 
 function expired(){
+  $('changeDevice').hidden=true
   resetAddress()
   route++;pendingRead='';stopOpening();busy=false;rowsData=[];delayedList=null;rowNodes.clear();$('find').value='';$('clearFind').hidden=true
   sidebarData={threads:[]};selectedThread='';groupNodes.clear();folded.clear();expanded.clear();searchFolded.clear()
@@ -1804,8 +2243,9 @@ function expired(){
   $('replyBanner').hidden=true;shownReceipt=lastBanner='';phonePush={registered:false,worker:false}
   userClosed=true;paired=false;raw='';record=null;current='';snapshot=null;drafts.clear();picks.clear();prefs.clear();dirty.clear();conflicts.clear();versions.clear();clearTimeout(draftTimer);$('sheet').close();$('attachments').replaceChildren()
   $('entries').replaceChildren();$('activity').hidden=$('pendingBar').hidden=true;$('pendingText').textContent='';$('list').replaceChildren();$('input').value=''
+  choiceDrafts.clear();drawChoice({})
   $('permission').querySelector('pre').textContent=''
-  if(isPages){dbOp('del').catch(()=>{});$('joinHome').hidden=false;$('joinNow').disabled=false}status('未配对');gate('需要重新配对','配对已到期或被撤销。请扫描电脑上的新二维码。')
+  if(isPages){dbOp('del').catch(()=>{});$('joinHome').hidden=false;$('joinNow').disabled=false}status('未配对');gate('需要重新配对','配对已到期或被撤销。请扫描电脑或主设备上的新二维码。')
 }
 let foregroundProbe=null,probeTimer=0,backgroundAt=0,fastRetry=false,yieldedSlot=false
 function clearProbe(){
@@ -1909,19 +2349,20 @@ async function connect(){
       $('retry').disabled=true
       setTimeout(()=>{if(Date.now()>=blockedUntil)$('retry').disabled=false},blockedUntil-Date.now()+10)
     }
-    retryTimer=setTimeout(resumeConnection,lastURL?Math.min(15000,Math.max(1000,nextRead-Date.now())):Math.max(5000,nextRead-Date.now()))
+    const wait=Math.max(1000,nextRead-Date.now())
+    retryTimer=setTimeout(resumeConnection,lastURL?Math.min(15000,wait):wait)
     return
   }finally{connecting=false}
   let challenge='',seq=0,recv=0,chain=Promise.resolve(),reads=Promise.resolve(),pending=new Map()
   const socket=new WebSocket('wss://'+new URL(target).host+'/ws');ws=socket;socket.binaryType='arraybuffer'
   let authenticated=false
-  const timer=setTimeout(()=>{if(!authenticated)socket.pcDisconnect()},cached?8000:17000)
+  const timer=setTimeout(()=>{if(!authenticated)socket.pcDisconnect()},cached?4500:17000)
   ask=(msg)=>new Promise((resolve,reject)=>{
     if(socket.readyState!==1){reject(Error('连接已断开'));return}
     const n=seq++
     const timeout=setTimeout(()=>{pending.delete(n);reject(Error('响应超时，请先确认执行状态。'));socket.pcDisconnect()},55000)
     // Draft updates carry a revision and are conflict-checked on resync.
-    const writing=!['read','list','ping','approvals','pushKey','models','draft'].includes(msg.op)
+    const writing=!['read','list','ping','devices','approvals','pushKey','models','draft'].includes(msg.op)
     pending.set(n,{resolve,reject,timeout,writing})
     chain=chain.then(async()=>{
       const iv=crypto.getRandomValues(new Uint8Array(12))
@@ -1933,11 +2374,12 @@ async function connect(){
     if(ws!==socket)return
     if(typeof e.data==='string'&&!challenge){
       challenge=e.data
-      ask({op:'hello',surface:homeSlot?'home':'browser',join:ticket?pageURL:undefined}).then(async info=>{
+      ask({op:'hello',surface:homeSlot?'home':'browser',join:ticket?pageURL:undefined,attach:ticket?.device}).then(async info=>{
         if(socket!==ws||socket.readyState!==1)return
         if(ticket){
           if(!info.issued||!/^[a-f0-9]{20,64}$/.test(info.joinGist||''))throw Error('连接码无效')
-          gist=info.joinGist;homeSlot=true;ticket=null
+          if(ticket.device!==!!info.deviceId)throw Error('连接码类型不匹配')
+          gist=info.joinGist;homeSlot=ticket.device?standalone:true;ticket=null
         }
         if(info.ok!==true)throw Error('电脑未确认连接')
         if(info.issued)await remember(info)
@@ -1946,9 +2388,12 @@ async function connect(){
         if(isPages&&record){
           const changed=lastURL!==target||!record.relay
           lastURL=target;candidate='';refreshAddress=false;fetchError=''
+          lookupFailures=0
           if(changed)saveRelay(record,target)
         }
         $('joinHome').hidden=true
+        $('changeDevice').hidden=true
+        multiDevice=!!info.multiDevice;companion=!!info.deviceId
         canShare=isPages&&!!info.handoff;hasInbox=!!info.approvalInbox
         $('shareHome').hidden=!canShare||homeSlot
         if(socket!==ws||socket.readyState!==1)return
@@ -2006,7 +2451,7 @@ async function connect(){
     expandTools(false);paired=false;stopThinkingClock();updateInput();status('同步中');drawInbox([]);hasInbox=false
     $('replyBanner').hidden=true
     if($('sheet').open)$('sheet').close()
-    if(ticket){showJoin('连接码已使用、过期或电脑暂时离线。请在 Safari 重新生成。');return}
+    if(ticket){showJoin('连接码已使用、过期或电脑暂时离线。请在主设备上重新生成。');return}
     if(e.code===4001){expired();return}
     if(e.code===4002){
       yieldedSlot=true;userClosed=true
@@ -2017,7 +2462,16 @@ async function connect(){
     const offline=navigator.onLine===false
     if(offline)status('网络离线')
     else if(!authenticated)status('暂时离线')
-    if(!authenticated&&!offline&&isPages&&record)refreshAddress=true
+    if(!authenticated&&!offline&&isPages&&record){
+      // A previously working tunnel can disappear on a desktop restart.
+      // Bypass only the local cooldown, once per lost connection.
+      if(cached&&!refreshAddress&&Date.now()>=blockedUntil)nextRead=0
+      refreshAddress=true
+      if(record.deviceId&&challenge){
+        if(activeView!=='gate')gate('连接尚未确认','正在重试。如果已被移除，请重新扫码。',true)
+        $('changeDevice').hidden=false
+      }
+    }
     const lookup=refreshAddress&&Date.now()>=nextRead
     if(activeView==='gate'){
       if(offline)gate('手机网络已断开','网络恢复后会自动重新连接。',true)
@@ -2033,17 +2487,30 @@ async function connect(){
     }
   }
 }
-$('retry').onclick=()=>{
-  if(Date.now()<blockedUntil){
-    if(lastURL)connect() // Only retry the saved relay during GitHub's cooldown.
-    return
+$('changeDevice').onclick=()=>{
+  if(!paired&&record?.deviceId&&confirm('清除此浏览器的关联记录？需要用主设备重新配对。')){
+    userClosed=true;ws?.close();expired()
   }
-  nextRead=0;connect()
 }
+function retryConnection(){
+  if(paired||connecting||ticket||readingPair)return
+  if(retryPairRead){startConnection();return}
+  userClosed=false
+  if(isPages&&Date.now()>=blockedUntil){
+    refreshAddress=!!record&&!yieldedSlot;nextRead=0
+    if(ws&&ws.readyState<=1)ws.pcDisconnect?.()
+  }
+  if(Date.now()>=blockedUntil||lastURL)resumeConnection()
+}
+$('retry').onclick=retryConnection
 setInterval(()=>{tick++;if(record&&record.until*1000<=Date.now()){if(ws)ws.close();expired();return}if(!paired||document.hidden||busy)return
   if(foregroundProbe)return
   if(current)refreshOtherReplies()
   if(noticeId){if(tick%3===0)followNotice();return}
   if(tick%2===0||current&&['desktop','running','unknown','queued'].includes(snapshot?.state))refresh()
 },1800)
-prepare().catch(()=>gate('连接失败','请重新扫码或使用系统浏览器打开。',true))
+async function startConnection(){
+  try{await prepare()}
+  catch{gate('连接失败','请在原来的浏览器或主屏幕应用中重试。',true)}
+}
+startConnection()
